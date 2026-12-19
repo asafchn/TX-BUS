@@ -128,10 +128,18 @@ await paymentBus.subscribe('order.created', async (msg) => {
     commitInTransaction: (charge) =>
       paymentDb.transaction(async (tx) => {
         const payment = await paymentsRepo.insertInTx(tx, { orderId, chargeId: charge.id });
-        await paymentBus.enqueueInTx(tx, {
-          destination: 'shipping.label',
-          payload: { orderId, paymentId: payment.id },
-        });
+        // Atomic fan-out: enqueue downstream events for multiple microservices in one DB tx
+        await paymentBus.enqueueBatchInTx(tx, [
+          {
+            destination: 'shipping.label', // -> SQS (fulfillment-service)
+            payload: { orderId, paymentId: payment.id },
+          },
+          {
+            destination: 'notify.vip',     // -> RabbitMQ (notification-service)
+            priority: 9,
+            payload: { orderId, paymentId: payment.id, amountCents },
+          },
+        ]);
         return payment;
       }),
   });
