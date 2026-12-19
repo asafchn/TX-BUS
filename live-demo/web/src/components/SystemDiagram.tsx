@@ -152,25 +152,33 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
       }
 
       const packetGroup = document.createElementNS(SVG_NS, 'g');
-      const halo = document.createElementNS(SVG_NS, 'circle');
-      halo.setAttribute('r', '10');
-      halo.setAttribute('fill', resolvedColor);
-      halo.setAttribute('opacity', '0.24');
-      packetGroup.appendChild(halo);
-
       const dot = document.createElementNS(SVG_NS, 'circle');
-      dot.setAttribute('r', '6');
+      dot.setAttribute('r', '5.5');
       dot.setAttribute('fill', resolvedColor);
+      dot.setAttribute('stroke', '#0a0a0b');
+      dot.setAttribute('stroke-width', '1.5');
       packetGroup.appendChild(dot);
 
       if (label) {
+        const approxW = Math.max(44, label.length * 6.4 + 14);
+        const pill = document.createElementNS(SVG_NS, 'rect');
+        pill.setAttribute('x', String(-approxW / 2));
+        pill.setAttribute('y', '-26');
+        pill.setAttribute('width', String(approxW));
+        pill.setAttribute('height', '17');
+        pill.setAttribute('rx', '4');
+        pill.setAttribute('fill', '#131316');
+        pill.setAttribute('stroke', resolvedColor);
+        pill.setAttribute('stroke-width', '1');
+        packetGroup.appendChild(pill);
+
         const text = document.createElementNS(SVG_NS, 'text');
-        text.setAttribute('y', '-11');
+        text.setAttribute('y', '-14');
         text.setAttribute('text-anchor', 'middle');
-        text.setAttribute('font-size', '10.5');
+        text.setAttribute('font-size', '10');
         text.setAttribute('font-family', 'ui-monospace, monospace');
-        text.setAttribute('font-weight', '700');
-        text.setAttribute('fill', resolvedColor);
+        text.setAttribute('font-weight', '600');
+        text.setAttribute('fill', '#f4f4f5');
         text.textContent = label;
         packetGroup.appendChild(text);
       }
@@ -220,10 +228,7 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
   useImperativeHandle(ref, () => ({ emitFlow, clearFlows }), [emitFlow, clearFlows]);
 
   return (
-    <div
-      className="w-full overflow-x-auto rounded-xl border border-[var(--card-border)]"
-      style={{ backgroundColor: 'var(--card-translucent)' }}
-    >
+    <div className="diagram-canvas w-full overflow-x-auto rounded-lg border border-[var(--card-border)]">
       <svg
         viewBox="0 0 1120 470"
         className="w-full min-w-[780px] h-auto block"

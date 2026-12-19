@@ -414,10 +414,14 @@ export function LiveDemoApp(): JSX.Element {
         : 'var(--error)';
 
   return (
-    <main className="mx-auto max-w-[1160px] px-3 py-2 space-y-2 min-w-0">
+    <main className="mx-auto max-w-[1160px] px-4 py-3.5 space-y-3 min-w-0">
       {/* Top Control Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
-        <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
+      <header className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
+        <div
+          className="inline-flex items-center rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-0.5 overflow-x-auto whitespace-nowrap"
+          role="group"
+          aria-label="Architecture mode"
+        >
           {MODE_TABS.map(({ mode, label }) => {
             const active = state.mode === mode;
             return (
@@ -429,8 +433,8 @@ export function LiveDemoApp(): JSX.Element {
                 onClick={() => handleModeChange(mode)}
                 className={
                   active
-                    ? 'px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] transition disabled:opacity-60'
-                    : 'px-2.5 py-1 rounded-md text-xs font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition disabled:opacity-60'
+                    ? 'px-3 py-1 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] transition disabled:opacity-60'
+                    : 'px-3 py-1 rounded-md text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition disabled:opacity-60'
                 }
               >
                 {label}
@@ -439,16 +443,15 @@ export function LiveDemoApp(): JSX.Element {
           })}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             aria-pressed={state.redisEnabled}
             disabled={isBusy}
             onClick={handleToggleRedis}
-            className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold border bg-[var(--card)] text-[var(--foreground)] hover:opacity-90 transition disabled:opacity-60 ${
-              state.redisEnabled ? '' : 'opacity-60'
+            className={`px-2.5 py-1.5 rounded-md text-xs font-mono border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--muted-foreground)] transition disabled:opacity-50 ${
+              state.redisEnabled ? '' : 'text-[var(--muted-foreground)]'
             }`}
-            style={{ borderColor: 'var(--chart-2-border-soft)' }}
             title="Toggle optional Redis fast-path cache"
           >
             {state.redisEnabled ? 'Redis: ON' : 'Redis: OFF'}
@@ -458,7 +461,7 @@ export function LiveDemoApp(): JSX.Element {
             type="button"
             disabled={isBusy}
             onClick={() => void handleSendTransaction()}
-            className="px-3 py-1 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 active:scale-[0.98] transition disabled:opacity-50"
+            className="px-3.5 py-1.5 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 active:scale-[0.99] transition disabled:opacity-45"
           >
             Send $149.99
           </button>
@@ -468,7 +471,7 @@ export function LiveDemoApp(): JSX.Element {
               type="button"
               disabled={isBusy}
               onClick={() => void handleReplayDlq()}
-              className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--warning)] text-[var(--primary-foreground)] hover:opacity-90 transition disabled:opacity-50"
+              className="px-3 py-1.5 rounded-md text-xs font-semibold bg-[var(--warning)] text-[var(--primary-foreground)] hover:opacity-90 transition disabled:opacity-45"
             >
               Replay DLQ
             </button>
@@ -478,7 +481,7 @@ export function LiveDemoApp(): JSX.Element {
             type="button"
             disabled={submitting}
             onClick={() => void handleReset()}
-            className="px-2 py-1 rounded-md text-xs font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition disabled:opacity-50"
+            className="px-2.5 py-1.5 rounded-md text-xs border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition disabled:opacity-45"
             title="Reset"
             aria-label="Reset demo"
           >
@@ -514,42 +517,42 @@ export function LiveDemoApp(): JSX.Element {
       ) : null}
 
       {/* Telemetry + Readiness Strip */}
-      <footer className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs font-mono">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            Orders <strong className="text-[var(--foreground)]">{state.metrics.orders}</strong>
+      <footer className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs font-mono border-t border-[var(--card-border)]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--muted-foreground)]">
+          <span>
+            Orders <strong className="text-[var(--foreground)] font-semibold">{state.metrics.orders}</strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            Stripe <strong className="text-[var(--success)]">{stripeFormatted}</strong>
+          <span>
+            Stripe <strong className="text-[var(--success)] font-semibold">{stripeFormatted}</strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            Dedup <strong className="text-[var(--chart-2)]">{state.metrics.dedup}</strong>
+          <span>
+            Dedup <strong className="text-[var(--foreground)] font-semibold">{state.metrics.dedup}</strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            DLQ <strong className="text-[var(--warning)]">{state.metrics.dlq}</strong>
+          <span>
+            DLQ <strong className={state.metrics.dlq > 0 ? 'text-[var(--warning)] font-semibold' : 'text-[var(--foreground)] font-semibold'}>{state.metrics.dlq}</strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
+          <span>
             Lost{' '}
-            <strong className={state.metrics.lost > 0 ? 'text-[var(--error)]' : 'text-[var(--success)]'}>
+            <strong className={state.metrics.lost > 0 ? 'text-[var(--error)] font-semibold' : 'text-[var(--success)] font-semibold'}>
               {state.metrics.lost}
             </strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            Notify <strong className="text-[var(--chart-2)]">{state.metrics.notify}</strong>
+          <span>
+            Notify <strong className="text-[var(--foreground)] font-semibold">{state.metrics.notify}</strong>
           </span>
-          <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
-            Analytics <strong className="text-[var(--chart-5)]">{state.metrics.analytics}</strong>
+          <span>
+            Analytics <strong className="text-[var(--foreground)] font-semibold">{state.metrics.analytics}</strong>
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-[var(--muted-foreground)]">
+        <div className="flex flex-wrap items-center gap-4 text-[var(--muted-foreground)]">
           <div className="inline-flex items-center gap-1.5" role="status" aria-live="polite" title={`SSE: ${sseStatus}`}>
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: sseDotColor }} />
-            <span>{statusMessage}</span>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: sseDotColor }} />
+            <span className="text-[var(--foreground)]">{statusMessage}</span>
           </div>
 
           <div
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[10.5px]"
+            className="inline-flex items-center gap-2 text-[11px]"
             aria-label="Infrastructure readiness"
           >
             {INFRA_ITEMS.map(({ key, label }) => {
