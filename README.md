@@ -189,7 +189,20 @@ Use `recommendBroker(requirements)` or these rules of thumb:
 
 ## Live Multi-Broker Docker Demo
 
-Run real **PostgreSQL**, **Redis**, **Redpanda (Kafka)**, **LocalStack (SNS + SQS)**, and **RabbitMQ** locally with an interactive web dashboard ([`live-demo/README.md`](live-demo/README.md)):
+Run real **PostgreSQL**, **Redis**, **Redpanda (Kafka)**, **LocalStack (SNS + SQS)**, and **RabbitMQ** locally with an interactive System Design Guide UI ([`live-demo/README.md`](live-demo/README.md)):
+
+![TxBus Live Demo Walkthrough — Optimal Hybrid Flow, Dual-Write Crash & Automatic Remediation](docs/images/demo-walkthrough.gif)
+
+<details>
+<summary>View individual high-resolution screenshots (Overview · Dual-Write Crash · Automatic Remediation)</summary>
+
+| Stage | Screenshot |
+| --- | --- |
+| **1. Optimal Hybrid Flow & Step Scrubber** | ![TxBus Optimal Hybrid Overview](docs/images/demo-overview.png) |
+| **2. Dual-Write Crash (`worker:after_stripe`) + Code Breakpoint Inspector** | ![TxBus Dual-Write Crash & Next Remediation](docs/images/demo-crash-remediation.png) |
+| **3. Automatic Remediation (`0 double-charges`)** | ![TxBus Automatic Remediation](docs/images/demo-remediated.png) |
+
+</details>
 
 ```bash
 npm run live-demo
@@ -197,9 +210,10 @@ npm run live-demo
 npm run live-demo:down
 ```
 
-- **4 live architecture modes** (`http://localhost:3000`): `sqs` (SNS->SQS fan-out), `kafka` (4 consumer groups + `orders.dlq`), `rabbitmq` (`txbus.events` Quorum + Priority queues + DLX), and `optimal` (Kafka + SQS + RabbitMQ hybrid).
-- **Live Redis toggle**: Switch between `RedisIdempotencyStore` (fast-path) and `PostgresIdempotencyStore` (DB fallback) while traffic is flowing.
-- **Clickable crash injection**: Arm `api` (pre-commit abort), `relay` (post-publish pre-mark crash), `worker` (post-Stripe pre-DB-commit crash with 0 double charges), or `down` (3x shipping failure -> real DLQ -> transactional replay).
+- **4 live architecture modes** (`http://localhost:3000`): `sqs` (SNS->SQS fan-out), `kafka` (consumer groups + `orders.dlq`), `rabbitmq` (`txbus.events` Quorum + Priority queues + DLX), and `optimal` (Kafka + SQS + RabbitMQ hybrid).
+- **Interactive step scrubber**: Watch at `Auto (1s)` or switch to manual `Step` mode (`← Prev` / `Next →`), with numbered hop trails, **Why** explanations, and red **Failure** -> emerald **Remediation** callouts.
+- **Per-line Code Crash Inspector**: Click any `⚡` node (`API Gateway / Security`, `Order API`, `Outbox Relay`, `Fraud & Risk`, `Payment + Stripe`, `Fulfillment + Stock`) to arm exact crash lines and observe real rollback, lease recovery, deterministic `0 double-charge` reconciliation, and transactional DLQ replay.
+- **Live Redis toggle**: Switch between `RedisIdempotencyStore` (fast-path) and `PostgresIdempotencyStore` (DB fallback) on the fly.
 
 ## Documentation & AI Coding Agents
 
