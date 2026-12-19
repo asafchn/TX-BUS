@@ -21,6 +21,7 @@ ENV NODE_ENV=production
 ENV PORT=4000
 
 COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/node_modules/@txbus ./node_modules/@txbus
 COPY --from=builder /app/live-demo/service/package.json ./live-demo/service/package.json
 COPY --from=builder /app/live-demo/service/node_modules ./live-demo/service/node_modules
 COPY --from=builder /app/live-demo/service/dist ./live-demo/service/dist

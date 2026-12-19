@@ -65,7 +65,6 @@ services:
     image: localstack/localstack:3.8
     environment:
       SERVICES: sqs,sns
-      DEFAULT_REGION: us-east-1
       AWS_DEFAULT_REGION: us-east-1
     ports:
       - "4566:4566"

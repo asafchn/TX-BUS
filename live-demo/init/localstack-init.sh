@@ -8,11 +8,12 @@ echo "[localstack-init] Creating SQS queues and SNS fan-out topic in region ${RE
 SHIPPING_DLQ_URL=$(awslocal sqs create-queue --queue-name shipping-dlq --query 'QueueUrl' --output text)
 SHIPPING_DLQ_ARN=$(awslocal sqs get-queue-attributes --queue-url "${SHIPPING_DLQ_URL}" --attribute-names QueueArn --query 'Attributes.QueueArn' --output text)
 
-REDRIVE_POLICY="{\"deadLetterTargetArn\":\"${SHIPPING_DLQ_ARN}\",\"maxReceiveCount\":\"3\"}"
+REDRIVE_JSON="{\"deadLetterTargetArn\":\"${SHIPPING_DLQ_ARN}\",\"maxReceiveCount\":\"3\"}"
+ESCAPED_REDRIVE="${REDRIVE_JSON//\"/\\\"}"
 
 SHIPPING_Q_URL=$(awslocal sqs create-queue \
   --queue-name shipping-q \
-  --attributes "VisibilityTimeout=2,RedrivePolicy=${REDRIVE_POLICY//\"/\\\"}" \
+  --attributes "{\"VisibilityTimeout\":\"2\",\"RedrivePolicy\":\"${ESCAPED_REDRIVE}\"}" \
   --query 'QueueUrl' --output text)
 SHIPPING_Q_ARN=$(awslocal sqs get-queue-attributes --queue-url "${SHIPPING_Q_URL}" --attribute-names QueueArn --query 'Attributes.QueueArn' --output text)
 
