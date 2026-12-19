@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/adapter-memory" },
+    { "path": "./packages/adapter-postgres" },
+    { "path": "./packages/adapter-redis" },
+    { "path": "./packages/adapter-kafka" },
+    { "path": "./packages/adapter-sqs" },
+    { "path": "./packages/adapter-rabbitmq" },
+    { "path": "./examples/ecommerce-money-flow" }
+  ]
+}

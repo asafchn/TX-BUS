@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+coverage/
+.env
+.env.*
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,36 @@
+{
+  "name": "@txbus/adapter-sqs",
+  "version": "0.1.0",
+  "description": "AWS SQS & SNS broker adapter for txbus with strict delete-after-success, auto visibility extension, exponential backoff retries, FIFO support, priority anti-starvation polling, and SNS fan-out",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@txbus/core": "*"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-sqs": ">=3.0.0",
+    "@aws-sdk/client-sns": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@aws-sdk/client-sqs": {
+      "optional": true
+    },
+    "@aws-sdk/client-sns": {
+      "optional": true
+    }
+  }
+}

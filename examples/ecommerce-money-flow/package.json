@@ -1,0 +1,13 @@
+{
+  "name": "@txbus/example-ecommerce-money-flow",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@txbus/core": "*",
+    "@txbus/adapter-memory": "*"
+  }
+}

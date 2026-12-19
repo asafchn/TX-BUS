@@ -1,0 +1,33 @@
+{
+  "name": "@txbus/adapter-rabbitmq",
+  "version": "0.1.0",
+  "description": "RabbitMQ broker adapter for txbus with quorum queues, publisher confirms, priority queues, topic/headers bindings, and TTL bounce-back retries",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@txbus/core": "*"
+  },
+  "peerDependencies": {
+    "amqplib": ">=0.10.0"
+  },
+  "peerDependenciesMeta": {
+    "amqplib": {
+      "optional": true
+    }
+  }
+}

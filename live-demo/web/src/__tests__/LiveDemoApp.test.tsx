@@ -1,0 +1,305 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LiveDemoApp } from '@/components/LiveDemoApp';
+import type { DemoState } from '@/types/demo';
+
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  readonly url: string;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent<string>) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  closed = false;
+  private listeners = new Map<string, Array<(ev: Event) => void>>();
+
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (ev: Event) => void): void {
+    const current = this.listeners.get(type) ?? [];
+    current.push(listener);
+    this.listeners.set(type, current);
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  emitOpen(): void {
+    this.onopen?.(new Event('open'));
+  }
+
+  emitMessage(payload: unknown): void {
+    const msg = new MessageEvent('message', { data: JSON.stringify(payload) });
+    this.onmessage?.(msg);
+  }
+
+  emitError(): void {
+    this.onerror?.(new Event('error'));
+  }
+}
+
+function makeState(overrides: Partial<DemoState> = {}): DemoState {
+  return {
+    mode: 'optimal',
+    redisEnabled: true,
+    armedCrashes: ['relay', 'worker'],
+    metrics: {
+      orders: 2,
+      stripe: 299.98,
+      dedup: 1,
+      dlq: 0,
+      lost: 0,
+      notify: 2,
+      analytics: 2,
+    },
+    infra: {
+      pg: true,
+      redis: true,
+      kafka: true,
+      sqs: true,
+      rmq: false,
+    },
+    inFlight: false,
+    ...overrides,
+  };
+}
+
+describe('LiveDemoApp', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    MockEventSource.instances = [];
+    vi.stubGlobal('EventSource', MockEventSource);
+
+    const initialState = makeState();
+    fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/state')) {
+        return new Response(JSON.stringify(initialState), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/config') && init?.method === 'POST') {
+        const patch = JSON.parse(String(init.body ?? '{}')) as Partial<DemoState>;
+        return new Response(JSON.stringify(makeState(patch)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('hydrates initial state from GET /api/state and renders metrics & infra readiness', async () => {
+    render(<LiveDemoApp />);
+
+    await waitFor(() => {
+      expect(screen.getByText('$299.98')).toBeInTheDocument();
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/state',
+      expect.objectContaining({ cache: 'no-store' }),
+    );
+    expect(MockEventSource.instances).toHaveLength(1);
+    expect(MockEventSource.instances[0]?.url).toBe('http://localhost:4000/api/events');
+
+    // Bottom ledger counters
+    expect(screen.getByText('Orders').querySelector('strong')).toHaveTextContent('2');
+    expect(screen.getByText('Stripe').querySelector('strong')).toHaveTextContent('$299.98');
+    expect(screen.getByText('Dedup').querySelector('strong')).toHaveTextContent('1');
+    expect(screen.getByText('DLQ').querySelector('strong')).toHaveTextContent('0');
+    expect(screen.getByText('Lost').querySelector('strong')).toHaveTextContent('0');
+    expect(screen.getByText('Notify').querySelector('strong')).toHaveTextContent('2');
+    expect(screen.getByText('Analytics').querySelector('strong')).toHaveTextContent('2');
+
+    // Infra readiness dots
+    expect(screen.getByTitle('PG: ready')).toBeInTheDocument();
+    expect(screen.getByTitle('Redis: ready')).toBeInTheDocument();
+    expect(screen.getByTitle('Kafka: ready')).toBeInTheDocument();
+    expect(screen.getByTitle('SQS: ready')).toBeInTheDocument();
+    expect(screen.getByTitle('RMQ: booting')).toBeInTheDocument();
+  });
+
+  it('switches topology modes via POST /api/config and updates SVG nodes', async () => {
+    const user = userEvent.setup();
+    render(<LiveDemoApp />);
+
+    await waitFor(() => expect(screen.getByText('Hybrid Router')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'SQS / SNS' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ mode: 'sqs' }),
+      }),
+    );
+    expect(screen.getByText('AWS SNS')).toBeInTheDocument();
+    expect(screen.getByText('Fan-out Topic')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Kafka' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ mode: 'kafka' }),
+      }),
+    );
+    expect(screen.getByText('orders.created')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'RabbitMQ' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ mode: 'rabbitmq' }),
+      }),
+    );
+    expect(screen.getByText('Quorum Queue')).toBeInTheDocument();
+    expect(screen.getByText('Priority Queue')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Optimal Hybrid' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ mode: 'optimal' }),
+      }),
+    );
+    expect(screen.getByText('Hybrid Router')).toBeInTheDocument();
+  });
+
+  it('toggles Redis OPT, crash badges, and sends $149.99 transaction', async () => {
+    const user = userEvent.setup();
+    render(<LiveDemoApp />);
+
+    await waitFor(() => expect(screen.getByText('$299.98')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Redis OPT: ON' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ redisEnabled: false }),
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Redis OPT: OFF (PG)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Toggle crash simulation on Order API' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ armedCrashes: ['relay', 'worker', 'api'] }),
+      }),
+    );
+
+    await user.click(screen.getByRole('button', { name: '▶ Send $149.99 Tx' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/transactions',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ amountCents: 14999 }),
+      }),
+    );
+  });
+
+  it('rolls back optimistic config updates and surfaces error status on HTTP 500', async () => {
+    const user = userEvent.setup();
+    render(<LiveDemoApp />);
+    await waitFor(() => expect(screen.getByText('$299.98')).toBeInTheDocument());
+
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: 'Broker down' }), { status: 500 }));
+    await user.click(screen.getByRole('button', { name: 'Kafka' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Config update failed (Broker down)');
+    });
+    expect(screen.getByRole('button', { name: 'Optimal Hybrid' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Kafka' })).toHaveAttribute('aria-pressed', 'false');
+
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: 'DB unavailable' }), { status: 500 }));
+    await user.click(screen.getByRole('button', { name: '▶ Send $149.99 Tx' }));
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Failed to send transaction');
+    });
+  });
+
+  it('handles SSE state (showing Replay DLQ), node flashes, flow packets, and reconnects on error', async () => {
+    const user = userEvent.setup();
+    render(<LiveDemoApp />);
+
+    await waitFor(() => expect(screen.getByText('$299.98')).toBeInTheDocument());
+
+    const es = MockEventSource.instances[0];
+    expect(es).toBeDefined();
+
+    expect(screen.queryByRole('button', { name: '↺ Replay DLQ' })).not.toBeInTheDocument();
+
+    act(() => {
+      es?.emitOpen();
+      es?.emitMessage({
+        type: 'state',
+        state: {
+          metrics: {
+            orders: 3,
+            stripe: 449.97,
+            dedup: 2,
+            dlq: 1,
+            lost: 0,
+            notify: 3,
+            analytics: 3,
+          },
+        },
+      });
+    });
+
+    const replayBtn = screen.getByRole('button', { name: '↺ Replay DLQ' });
+    expect(replayBtn).toBeInTheDocument();
+
+    await user.click(replayBtn);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/dlq/replay',
+      expect.objectContaining({ method: 'POST' }),
+    );
+
+    // Emit node flash + flow event without throwing
+    act(() => {
+      es?.emitMessage({ type: 'node', id: 'worker', status: 'crash', message: 'Worker crashed' });
+      es?.emitMessage({ type: 'flow', from: 'client', to: 'api', label: '$149.99', color: '--primary' });
+    });
+
+    expect(screen.getByText('Worker crashed')).toBeInTheDocument();
+    const workerOutline = document.querySelector('#node-worker .shape-outline');
+    expect(workerOutline).toHaveAttribute('stroke', 'var(--error)');
+
+    // SSE error closes current EventSource and transitions to reconnecting cleanly
+    vi.useFakeTimers();
+    act(() => {
+      es?.emitError();
+    });
+    expect(es?.closed).toBe(true);
+    expect(screen.getByTitle('SSE: reconnecting')).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(MockEventSource.instances.length).toBeGreaterThanOrEqual(2);
+  });
+});

@@ -1,0 +1,31 @@
+{
+  "name": "txbus-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Fault-tolerant, adapter-based transactional messaging bus for Node.js & TypeScript (Outbox, Idempotency, DLQ Replay, Kafka, SQS, RabbitMQ)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "build": "tsc -b tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "demo": "tsx examples/ecommerce-money-flow/src/index.ts",
+    "live-demo": "docker compose -f live-demo/docker-compose.yml up --build",
+    "live-demo:down": "docker compose -f live-demo/docker-compose.yml down -v",
+    "clean": "tsc -b --clean tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

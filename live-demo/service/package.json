@@ -1,0 +1,35 @@
+{
+  "name": "@txbus/live-demo-service",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Live interactive Dockerized backend showcasing @txbus/* across real Postgres, Redis, Redpanda/Kafka, LocalStack SQS+SNS, and RabbitMQ",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-sns": "^3.700.0",
+    "@aws-sdk/client-sqs": "^3.700.0",
+    "@txbus/adapter-kafka": "file:../../packages/adapter-kafka",
+    "@txbus/adapter-postgres": "file:../../packages/adapter-postgres",
+    "@txbus/adapter-rabbitmq": "file:../../packages/adapter-rabbitmq",
+    "@txbus/adapter-redis": "file:../../packages/adapter-redis",
+    "@txbus/adapter-sqs": "file:../../packages/adapter-sqs",
+    "@txbus/core": "file:../../packages/core",
+    "amqplib": "^0.10.5",
+    "ioredis": "^5.4.2",
+    "kafkajs": "^2.2.4",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/node": "^22.10.0",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

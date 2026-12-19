@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@txbus/core": ["packages/core/src/index.ts"],
+      "@txbus/adapter-memory": ["packages/adapter-memory/src/index.ts"],
+      "@txbus/adapter-postgres": ["packages/adapter-postgres/src/index.ts"],
+      "@txbus/adapter-redis": ["packages/adapter-redis/src/index.ts"],
+      "@txbus/adapter-kafka": ["packages/adapter-kafka/src/index.ts"],
+      "@txbus/adapter-sqs": ["packages/adapter-sqs/src/index.ts"],
+      "@txbus/adapter-rabbitmq": ["packages/adapter-rabbitmq/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "examples/*/src/**/*.ts",
+    "examples/*/test/**/*.ts",
+    "recipes/**/*.ts"
+  ]
+}

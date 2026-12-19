@@ -1,0 +1,32 @@
+{
+  "name": "@txbus/adapter-kafka",
+  "version": "0.1.0",
+  "description": "Kafka broker adapter for txbus with partition-ordered publishing, concurrent eachBatch processing, safe high-water-mark offset resolution, and periodic heartbeats",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@txbus/core": "*"
+  },
+  "peerDependencies": {
+    "kafkajs": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "kafkajs": {
+      "optional": true
+    }
+  }
+}

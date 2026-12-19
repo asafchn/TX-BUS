@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: #090d16;
+  --foreground: #f1f5f9;
+  --card: #111827;
+  --card-translucent: rgba(17, 24, 39, 0.42);
+  --card-border: #1e293b;
+  --border: #334155;
+  --muted-foreground: #94a3b8;
+  --primary: #38bdf8;
+  --primary-soft: rgba(56, 189, 248, 0.15);
+  --primary-border-soft: rgba(56, 189, 248, 0.48);
+  --primary-foreground: #090d16;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --error: #ef4444;
+  --chart-1: #60a5fa;
+  --chart-2: #22d3ee;
+  --chart-2-border-soft: rgba(34, 211, 238, 0.6);
+  --chart-4: #c084fc;
+  --chart-5: #e879f9;
+}
+
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.shape-outline {
+  transition: stroke 180ms ease, stroke-width 180ms ease, opacity 180ms ease;
+}
+
+.crash-btn,
+.opt-toggle-node {
+  cursor: pointer;
+}
+
+.crash-btn[aria-disabled='true'],
+.opt-toggle-node[aria-disabled='true'] {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.crash-btn:focus-visible,
+.opt-toggle-node:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@keyframes pulseRing {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.3;
+    transform: scale(1.18);
+  }
+}
+
+.armed-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulseRing 1.25s ease-in-out infinite;
+}
+
+.edge-active {
+  stroke-dasharray: 7 5;
+  animation: dashFlow 0.55s linear infinite;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}

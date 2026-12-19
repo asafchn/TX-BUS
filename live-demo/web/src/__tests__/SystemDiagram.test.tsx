@@ -1,0 +1,106 @@
+import { createRef } from 'react';
+import { act, render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SystemDiagram, type SystemDiagramHandle } from '@/components/SystemDiagram';
+
+describe('SystemDiagram packet animation & mode-switch cleanup', () => {
+  let rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+  let nextRafId = 1;
+  let nowMs = 1000;
+
+  beforeEach(() => {
+    rafQueue = [];
+    nextRafId = 1;
+    nowMs = 1000;
+
+    vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafQueue.push({ id, cb });
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      rafQueue = rafQueue.filter((item) => item.id !== id);
+    });
+
+    Object.defineProperty(SVGElement.prototype, 'getTotalLength', {
+      configurable: true,
+      value: () => 100,
+    });
+    Object.defineProperty(SVGElement.prototype, 'getPointAtLength', {
+      configurable: true,
+      value: (dist: number) => ({ x: dist, y: 50 }),
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('animates packet along edge and resets edge-active cleanly on completion and mode switch', () => {
+    const ref = createRef<SystemDiagramHandle>();
+    const { container, rerender } = render(
+      <SystemDiagram
+        ref={ref}
+        mode="optimal"
+        redisEnabled={true}
+        armedCrashes={new Set()}
+        flashes={{}}
+        offsetCount={1}
+        onToggleCrash={() => {}}
+        onToggleRedis={() => {}}
+      />,
+    );
+
+    const edge = container.querySelector('#edge-client-api') as SVGPathElement | null;
+    expect(edge).not.toBeNull();
+
+    act(() => {
+      ref.current?.emitFlow('client', 'api', '$149.99', 'ok');
+    });
+
+    expect(edge?.classList.contains('edge-active')).toBe(true);
+    expect(rafQueue).toHaveLength(1);
+
+    // Mid-flight step
+    nowMs = 1230;
+    act(() => {
+      const batch = rafQueue.splice(0);
+      batch.forEach((f) => f.cb(nowMs));
+    });
+    expect(edge?.classList.contains('edge-active')).toBe(true);
+
+    // Complete animation
+    nowMs = 1600;
+    act(() => {
+      const batch = rafQueue.splice(0);
+      batch.forEach((f) => f.cb(nowMs));
+    });
+    expect(edge?.classList.contains('edge-active')).toBe(false);
+    expect(rafQueue).toHaveLength(0);
+
+    // Start another flow and switch modes mid-flight -> edge-active must reset!
+    act(() => {
+      ref.current?.emitFlow('client', 'api', 'mid-flight', 'warn');
+    });
+    expect(edge?.classList.contains('edge-active')).toBe(true);
+
+    rerender(
+      <SystemDiagram
+        ref={ref}
+        mode="kafka"
+        redisEnabled={true}
+        armedCrashes={new Set()}
+        flashes={{}}
+        offsetCount={1}
+        onToggleCrash={() => {}}
+        onToggleRedis={() => {}}
+      />,
+    );
+
+    const kafkaEdge = container.querySelector('#edge-client-api') as SVGPathElement | null;
+    expect(kafkaEdge?.classList.contains('edge-active')).toBe(false);
+    expect(rafQueue).toHaveLength(0);
+  });
+});
