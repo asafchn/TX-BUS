@@ -46,7 +46,7 @@ function makeState(overrides: Partial<DemoState> = {}): DemoState {
   return {
     mode: 'optimal',
     redisEnabled: true,
-    armedCrashes: ['relay', 'worker'],
+    armedCrashes: ['relay:after_publish', 'worker:after_stripe'],
     metrics: {
       orders: 2,
       stripe: 299.98,
@@ -201,12 +201,29 @@ describe('LiveDemoApp', () => {
     );
     expect(screen.getByRole('button', { name: 'Redis OPT: OFF (PG)' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Toggle crash simulation on Order API' }));
+    // Expanding Order API opens its code snippet inspector and lets the user toggle exact crash lines
+    await user.click(screen.getByRole('button', { name: 'Inspect code & toggle crash points on Order API' }));
+    const beforeCommitBtn = screen.getByRole('button', { name: /Crash before DB COMMIT/i });
+    await user.click(beforeCommitBtn);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:4000/api/config',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ armedCrashes: ['relay', 'worker', 'api'] }),
+        body: JSON.stringify({
+          armedCrashes: ['relay:after_publish', 'worker:after_stripe', 'api:before_commit'],
+        }),
+      }),
+    );
+
+    const afterCommitBtn = screen.getByRole('button', { name: /Crash after COMMIT, before HTTP 201/i });
+    await user.click(afterCommitBtn);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          armedCrashes: ['relay:after_publish', 'worker:after_stripe', 'api:before_commit', 'api:after_commit'],
+        }),
       }),
     );
 
@@ -279,18 +296,34 @@ describe('LiveDemoApp', () => {
       expect.objectContaining({ method: 'POST' }),
     );
 
-    // Emit node flash + flow event without throwing
+    // Emit node flash immediately when idle, then two flow events that play sequentially (2s/step)
     act(() => {
       es?.emitMessage({ type: 'node', id: 'worker', status: 'crash', message: 'Worker crashed' });
-      es?.emitMessage({ type: 'flow', from: 'client', to: 'api', label: '$149.99', color: '--primary' });
     });
 
     expect(screen.getByText('Worker crashed')).toBeInTheDocument();
     const workerOutline = document.querySelector('#node-worker .shape-outline');
     expect(workerOutline).toHaveAttribute('stroke', 'var(--error)');
 
-    // SSE error closes current EventSource and transitions to reconnecting cleanly
     vi.useFakeTimers();
+    act(() => {
+      es?.emitMessage({ type: 'flow', from: 'client', to: 'api', label: '$149.99', color: '--primary' });
+      es?.emitMessage({ type: 'flow', from: 'api', to: 'db', label: 'Order + Outbox', color: 'ok' });
+    });
+
+    // First hop is active now; second hop waits 2000ms
+    expect(screen.getByRole('status')).toHaveTextContent('client → api · $149.99');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('client → api · $149.99');
+
+    act(() => {
+      vi.advanceTimersByTime(1100);
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('api → db · Order + Outbox');
+
+    // SSE error closes current EventSource and transitions to reconnecting cleanly
     act(() => {
       es?.emitError();
     });

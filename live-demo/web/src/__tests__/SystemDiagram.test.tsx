@@ -48,7 +48,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
         armedCrashes={new Set()}
         flashes={{}}
         offsetCount={1}
-        onToggleCrash={() => {}}
+        onSelectCrashNode={() => {}}
         onToggleRedis={() => {}}
       />,
     );
@@ -71,8 +71,8 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
     });
     expect(edge?.classList.contains('edge-active')).toBe(true);
 
-    // Complete animation
-    nowMs = 1600;
+    // Complete animation (default durationMs = 1650)
+    nowMs = 2800;
     act(() => {
       const batch = rafQueue.splice(0);
       batch.forEach((f) => f.cb(nowMs));
@@ -94,7 +94,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
         armedCrashes={new Set()}
         flashes={{}}
         offsetCount={1}
-        onToggleCrash={() => {}}
+        onSelectCrashNode={() => {}}
         onToggleRedis={() => {}}
       />,
     );

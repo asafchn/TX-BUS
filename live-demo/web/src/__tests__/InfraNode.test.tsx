@@ -133,7 +133,7 @@ describe('InfraNode', () => {
 
     expect(container.querySelector('.armed-ring')).toBeNull();
 
-    const crashBtn = screen.getByRole('button', { name: 'Toggle crash simulation on Order API' });
+    const crashBtn = screen.getByRole('button', { name: 'Inspect code & toggle crash points on Order API' });
     await user.click(crashBtn);
     expect(onToggleCrash).toHaveBeenCalledTimes(1);
     expect(onToggleCrash).toHaveBeenCalledWith('api');

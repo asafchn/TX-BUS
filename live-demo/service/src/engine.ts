@@ -40,7 +40,7 @@ import type { EventBus } from './event-bus.js';
 import type { LiveInfra } from './infra.js';
 import { StripeLedgerSimulator, type StripeChargeResult } from './stripe-ledger.js';
 import {
-  VALID_CRASH_POINTS,
+  normalizeCrashPoint,
   VALID_MODES,
   type ConfigUpdateInput,
   type CrashPoint,
@@ -318,9 +318,19 @@ export class DemoEngine {
       maxBackoffMs: 1000,
       publishConcurrency: 4,
       hooks: {
+        onBeforePublish: async (msg) => {
+          if (this.consumeCrash('relay:after_claim')) {
+            this.eventBus.emitFlow('db', 'relay', 'Crash pre-publish', 'crash');
+            this.eventBus.emitNode('relay', 'crash', 'Crashed after claimBatch() lease — lease will expire & re-claim');
+            this.eventBus.emitState(this.getState());
+            throw new RetryableError(
+              `Simulated relay crash after claimBatch for ${msg.id} (before publish)`,
+            );
+          }
+        },
         onAfterPublishBeforeMark: async (msg) => {
-          if (this.consumeCrash('relay')) {
-            this.eventBus.emitNode('relay', 'crash', 'Crashed before markPublished!');
+          if (this.consumeCrash('relay:after_publish')) {
+            this.eventBus.emitNode('relay', 'crash', 'Crashed before markPublished! Duplicate will be deduped');
             this.eventBus.emitFlow('db', 'relay', 'Crash pre-mark', 'crash');
             this.eventBus.emitState(this.getState());
             throw new RetryableError(
@@ -432,10 +442,11 @@ export class DemoEngine {
       }
       const next = new Set<CrashPoint>();
       for (const item of input.armedCrashes) {
-        if (!VALID_CRASH_POINTS.has(item)) {
+        const normalized = normalizeCrashPoint(String(item));
+        if (!normalized) {
           throw new Error(`Invalid crash point "${String(item)}"`);
         }
-        next.add(item);
+        next.add(normalized);
       }
       this.armedCrashes = next;
     }
@@ -509,9 +520,9 @@ export class DemoEngine {
           },
         });
 
-        if (this.consumeCrash('api')) {
-          this.eventBus.emitFlow('client', 'api', 'Pre-commit crash', 'crash');
-          this.eventBus.emitNode('api', 'crash', 'Crashed before DB commit (rolled back)');
+        if (this.consumeCrash('api:before_commit')) {
+          this.eventBus.emitFlow('client', 'api', 'Crash pre-commit', 'crash');
+          this.eventBus.emitNode('api', 'crash', 'Crashed before DB COMMIT (rolled back)');
           this.eventBus.emitState(this.getState());
           throw new RetryableError('Simulated Order API pre-commit crash');
         }
@@ -526,6 +537,21 @@ export class DemoEngine {
 
       try {
         guardResult = await httpGuard.execute(httpIdemKey, executeOrder);
+        if (this.consumeCrash('api:after_commit')) {
+          apiRetried = true;
+          this.eventBus.emitFlow('api', 'db', 'Order + Outbox COMMIT', 'ok');
+          this.eventBus.emitNode('api', 'crash', 'Crashed after COMMIT (before HTTP 201)');
+          this.eventBus.emitFlow('api', 'client', 'HTTP 502 (timeout)', 'crash');
+          this.eventBus.emitState(this.getState());
+          await sleep(250);
+          this.eventBus.emitFlow('client', 'api', 'Retry (same Idem-Key)', 'warn');
+          this.eventBus.emitNode('client', 'warn', `Retrying ${httpIdemKey}`);
+          guardResult = await httpGuard.execute(httpIdemKey, executeOrder);
+          if (guardResult.replayed) {
+            this.dedupedCount += 1;
+            this.ordersCount += 1;
+          }
+        }
       } catch (err) {
         apiRetried = true;
         this.logger.warn('Order API crashed pre-commit; auto-retrying with same Idempotency-Key', {
@@ -533,7 +559,7 @@ export class DemoEngine {
           idempotencyKey: httpIdemKey,
           error: formatErrorMessage(err),
         });
-        await sleep(450);
+        await sleep(300);
         this.eventBus.emitFlow('client', 'api', 'Retry (same Idem-Key)', 'warn');
         this.eventBus.emitNode('client', 'warn', `Retrying ${httpIdemKey}`);
         guardResult = await httpGuard.execute(httpIdemKey, executeOrder);
@@ -546,8 +572,14 @@ export class DemoEngine {
       this.eventBus.emitFlow(
         'client',
         'api',
-        apiRetried ? 'Retry OK (0 dupes)' : tier === 'vip' ? 'VIP Order' : 'Standard Order',
-        'ok',
+        guardResult.replayed
+          ? 'HTTP 201 cached (0 dupes)'
+          : apiRetried
+            ? 'Retry OK (0 dupes)'
+            : tier === 'vip'
+              ? 'VIP Order'
+              : 'Standard Order',
+        guardResult.replayed ? 'opt' : 'ok',
       );
       if (this.redisEnabled) {
         this.eventBus.emitFlow('api', 'redis', 'SET NX EX', 'opt');
@@ -577,7 +609,8 @@ export class DemoEngine {
   }
 
   async replayDlq(): Promise<{ replayedCount: number; state: DemoState }> {
-    this.armedCrashes.delete('down');
+    this.armedCrashes.delete('down:exhaust_dlq');
+    this.armedCrashes.delete('down:transient_once');
     this.eventBus.emitState(this.getState());
 
     const result = await this.replayController.replayBatch({
@@ -749,6 +782,14 @@ export class DemoEngine {
         return res.rows[0] ?? null;
       },
       executeExternalEffect: async (key) => {
+        if (this.consumeCrash('worker:before_stripe')) {
+          this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-Stripe!', 'crash');
+          this.eventBus.emitNode('worker', 'crash', 'Crashed before Stripe call (unacked -> redelivery)');
+          this.eventBus.emitState(this.getState());
+          throw new RetryableError(
+            `Simulated Payment Worker crash before Stripe charge for ${payload.orderId}`,
+          );
+        }
         return this.stripeLedger.charge({
           orderId: payload.orderId,
           amountCents: payload.amountCents,
@@ -760,9 +801,9 @@ export class DemoEngine {
       },
       hooks: {
         onAfterExternalBeforeCommit: async () => {
-          if (this.consumeCrash('worker')) {
+          if (this.consumeCrash('worker:after_stripe')) {
             this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-commit!', 'crash');
-            this.eventBus.emitNode('worker', 'crash', 'Crashed after Stripe charge!');
+            this.eventBus.emitNode('worker', 'crash', 'Crashed after Stripe charge (before DB commit)');
             this.eventBus.emitState(this.getState());
             throw new RetryableError(
               `Simulated Payment Worker crash after Stripe charge for ${payload.orderId}`,
@@ -856,6 +897,23 @@ export class DemoEngine {
       },
     });
 
+    if (this.consumeCrash('worker:after_commit')) {
+      this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-ack!', 'crash');
+      this.eventBus.emitNode('worker', 'crash', 'Crashed after DB commit (before broker ack)');
+      this.eventBus.emitState(this.getState());
+      throw new RetryableError(
+        `Simulated Payment Worker crash after DB commit (before ack) for ${payload.orderId}`,
+      );
+    }
+
+    if (movement.status === 'ALREADY_COMMITTED') {
+      this.dedupedCount += 1;
+      this.eventBus.emitFlow('broker1', 'worker', 'Local ledger hit (0 Stripe)', 'opt');
+      this.eventBus.emitNode('worker', 'opt', 'Already committed in DB — skipped Stripe');
+      this.eventBus.emitState(this.getState());
+      return;
+    }
+
     const dollars = (payload.amountCents / 100).toFixed(2);
     const label =
       movement.status === 'EXECUTED' && movement.external.deduped
@@ -871,7 +929,17 @@ export class DemoEngine {
     const msgMode = this.getModeFromMsg(msg);
     const brokerNode = msgMode === 'sqs' || msgMode === 'optimal' ? 'broker2' : 'broker1';
 
-    if (this.armedCrashes.has('down')) {
+    if (this.consumeCrash('down:transient_once')) {
+      this.eventBus.emitFlow(brokerNode, 'down', '503 (will retry)', 'warn');
+      this.eventBus.emitNode('down', 'crash', 'Shipping 503 once — broker will retry');
+      this.eventBus.emitState(this.getState());
+      throw new RetryableError(
+        `Simulated transient shipping 503 for ${payload.orderId} (attempt ${msg.attempt})`,
+        { retryAfterMs: 350 },
+      );
+    }
+
+    if (this.armedCrashes.has('down:exhaust_dlq')) {
       this.eventBus.emitFlow(brokerNode, 'down', `Fail #${msg.attempt}`, 'crash');
       this.eventBus.emitNode('down', 'crash', `Shipping failed (attempt ${msg.attempt})`);
       throw new RetryableError(

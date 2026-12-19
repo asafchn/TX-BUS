@@ -1,4 +1,4 @@
-import type { CrashPoint, DemoMode } from '@/types/demo';
+import type { CrashNodeId, DemoMode } from '@/types/demo';
 
 export type NodeShape =
   | 'client'
@@ -26,7 +26,7 @@ export interface TopologyNode {
   accent?: string;
   tier?: NodeTier;
   crashable?: boolean;
-  crashPoint?: CrashPoint;
+  crashPoint?: CrashNodeId;
 }
 
 export type TopologyEdge = readonly [from: string, to: string];

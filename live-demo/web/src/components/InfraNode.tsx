@@ -538,44 +538,64 @@ export function DlqVaultShape({ node, stroke, strokeWidth }: ShapeProps): JSX.El
 export function CrashToggleBadge({
   node,
   isArmed,
+  armedCount = 0,
+  isExpanded = false,
   disabled = false,
   onToggle,
 }: {
   node: TopologyNode;
   isArmed: boolean;
+  armedCount?: number;
+  isExpanded?: boolean;
   disabled?: boolean;
   onToggle: () => void;
 }): JSX.Element {
   const cx = node.x + node.w - 15;
   const cy = node.y + 15;
+  const badgeLabel = armedCount > 1 ? `⚡${armedCount}` : '⚡';
 
   return (
     <g
       className="crash-btn"
-      opacity={isArmed ? 1 : 0.65}
-      onClick={() => {
+      opacity={isArmed || isExpanded ? 1 : 0.7}
+      onClick={(e) => {
+        e.stopPropagation();
         if (!disabled) onToggle();
       }}
       role="button"
       tabIndex={disabled ? -1 : 0}
-      aria-pressed={isArmed}
+      aria-pressed={isArmed || isExpanded}
+      aria-expanded={isExpanded}
       aria-disabled={disabled}
-      aria-label={`Toggle crash simulation on ${node.title}`}
+      aria-label={`Inspect code & toggle crash points on ${node.title}`}
       onKeyDown={(e) => {
         if (disabled) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
+          e.stopPropagation();
           onToggle();
         }
       }}
     >
-      <circle cx={cx} cy={cy} r={15} fill="transparent" />
+      <circle cx={cx} cy={cy} r={16} fill="transparent" />
       {isArmed ? (
-        <circle cx={cx} cy={cy} r={12} fill="none" stroke="var(--error)" strokeWidth={1.6} className="armed-ring" />
+        <circle cx={cx} cy={cy} r={13} fill="none" stroke="var(--error)" strokeWidth={1.6} className="armed-ring" />
       ) : null}
-      <circle cx={cx} cy={cy} r={10.5} fill={isArmed ? 'var(--error)' : 'var(--border)'} />
-      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={11} fill={isArmed ? '#ffffff' : 'var(--foreground)'}>
-        ⚡
+      <circle
+        cx={cx}
+        cy={cy}
+        r={armedCount > 1 ? 12 : 10.5}
+        fill={isArmed ? 'var(--error)' : isExpanded ? 'var(--primary)' : 'var(--border)'}
+      />
+      <text
+        x={cx}
+        y={cy + 3.5}
+        textAnchor="middle"
+        fontSize={armedCount > 1 ? 9.5 : 11}
+        fontWeight={700}
+        fill={isArmed || isExpanded ? '#ffffff' : 'var(--foreground)'}
+      >
+        {badgeLabel}
       </text>
     </g>
   );
@@ -591,6 +611,8 @@ const FLASH_STROKE_MAP: Record<NodeFlashStatus, string> = {
 export interface InfraNodeProps {
   node: TopologyNode;
   isArmed: boolean;
+  armedCount?: number;
+  isExpanded?: boolean;
   redisEnabled: boolean;
   offsetCount: number;
   flashStatus?: NodeFlashStatus;
@@ -602,6 +624,8 @@ export interface InfraNodeProps {
 export function InfraNode({
   node,
   isArmed,
+  armedCount = 0,
+  isExpanded = false,
   redisEnabled,
   offsetCount,
   flashStatus,
@@ -613,11 +637,13 @@ export function InfraNode({
     ? FLASH_STROKE_MAP[flashStatus]
     : isArmed
       ? 'var(--error)'
-      : node.shape === 'dlq'
-        ? 'var(--warning)'
-        : 'var(--border)';
+      : isExpanded
+        ? 'var(--primary)'
+        : node.shape === 'dlq'
+          ? 'var(--warning)'
+          : 'var(--border)';
 
-  const strokeWidth = flashStatus ? 2.8 : isArmed ? 2.2 : node.shape === 'dlq' ? 1.8 : 1.5;
+  const strokeWidth = flashStatus ? 2.8 : isArmed || isExpanded ? 2.2 : node.shape === 'dlq' ? 1.8 : 1.5;
 
   const renderShape = (): JSX.Element => {
     switch (node.shape) {
@@ -661,10 +687,27 @@ export function InfraNode({
   };
 
   return (
-    <g id={`node-${node.id}`}>
+    <g
+      id={`node-${node.id}`}
+      style={node.crashable && !disabled ? { cursor: 'pointer' } : undefined}
+      onClick={
+        node.crashable
+          ? () => {
+              if (!disabled) onToggleCrash(node.id);
+            }
+          : undefined
+      }
+    >
       {renderShape()}
       {node.crashable ? (
-        <CrashToggleBadge node={node} isArmed={isArmed} disabled={disabled} onToggle={() => onToggleCrash(node.id)} />
+        <CrashToggleBadge
+          node={node}
+          isArmed={isArmed}
+          armedCount={armedCount}
+          isExpanded={isExpanded}
+          disabled={disabled}
+          onToggle={() => onToggleCrash(node.id)}
+        />
       ) : null}
     </g>
   );

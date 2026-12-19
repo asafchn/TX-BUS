@@ -1,6 +1,31 @@
 export type DemoMode = 'sqs' | 'kafka' | 'rabbitmq' | 'optimal';
 
-export type CrashPoint = 'api' | 'relay' | 'worker' | 'down';
+export type CrashNodeId = 'api' | 'relay' | 'worker' | 'down';
+
+export type CrashPoint =
+  | 'api:before_commit'
+  | 'api:after_commit'
+  | 'relay:after_claim'
+  | 'relay:after_publish'
+  | 'worker:before_stripe'
+  | 'worker:after_stripe'
+  | 'worker:after_commit'
+  | 'down:transient_once'
+  | 'down:exhaust_dlq';
+
+export const LEGACY_CRASH_POINT_MAP: Readonly<Record<string, CrashPoint>> = {
+  api: 'api:before_commit',
+  relay: 'relay:after_publish',
+  worker: 'worker:after_stripe',
+  down: 'down:exhaust_dlq',
+};
+
+export function normalizeCrashPoint(raw: string): CrashPoint | null {
+  if (VALID_CRASH_POINTS.has(raw)) {
+    return raw as CrashPoint;
+  }
+  return LEGACY_CRASH_POINT_MAP[raw] ?? null;
+}
 
 export type NodeFlashStatus = 'ok' | 'crash' | 'warn' | 'opt';
 
@@ -108,8 +133,13 @@ export const VALID_MODES: ReadonlySet<string> = new Set<DemoMode>([
 ]);
 
 export const VALID_CRASH_POINTS: ReadonlySet<string> = new Set<CrashPoint>([
-  'api',
-  'relay',
-  'worker',
-  'down',
+  'api:before_commit',
+  'api:after_commit',
+  'relay:after_claim',
+  'relay:after_publish',
+  'worker:before_stripe',
+  'worker:after_stripe',
+  'worker:after_commit',
+  'down:transient_once',
+  'down:exhaust_dlq',
 ]);

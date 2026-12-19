@@ -1,11 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CrashCodePanel } from '@/components/CrashCodePanel';
 import { SystemDiagram, type SystemDiagramHandle } from '@/components/SystemDiagram';
 import { MODE_TABS } from '@/components/topologies';
 import {
   DEFAULT_DEMO_STATE,
+  crashNodeForPoint,
   normalizeDemoState,
+  type CrashNodeId,
   type CrashPoint,
   type DemoMode,
   type DemoState,
@@ -16,6 +19,14 @@ import {
 } from '@/types/demo';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+const STEP_INTERVAL_MS = 2000;
+const FLOW_DURATION_MS = 1650;
+
+interface PlaybackStep {
+  flow: Extract<SseEvent, { type: 'flow' }>;
+  nodes: Extract<SseEvent, { type: 'node' }>[];
+  states: Extract<SseEvent, { type: 'state' }>[];
+}
 
 const INFRA_ITEMS: readonly { key: InfraKey; label: string }[] = [
   { key: 'pg', label: 'PG' },
@@ -25,7 +36,7 @@ const INFRA_ITEMS: readonly { key: InfraKey; label: string }[] = [
   { key: 'rmq', label: 'RMQ' },
 ];
 
-const DEFAULT_HINT = '⚡ = arm crash · Redis = toggle OPT';
+const DEFAULT_HINT = 'Click any ⚡ node to inspect code & arm crash lines · 2s/step';
 
 export function LiveDemoApp(): JSX.Element {
   const [state, setState] = useState<DemoState>(DEFAULT_DEMO_STATE);
@@ -33,14 +44,22 @@ export function LiveDemoApp(): JSX.Element {
   const [sseStatus, setSseStatus] = useState<SseConnectionState>('reconnecting');
   const [statusMessage, setStatusMessage] = useState<string>(DEFAULT_HINT);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [expandedCrashNode, setExpandedCrashNode] = useState<CrashNodeId | null>(null);
 
   const stateRef = useRef<DemoState>(state);
   stateRef.current = state;
   const diagramRef = useRef<SystemDiagramHandle | null>(null);
   const flashTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
+  // 2-second sequential playback queue for demo-only step-by-step visualization
+  const playbackQueueRef = useRef<PlaybackStep[]>([]);
+  const activeStepRef = useRef<PlaybackStep | null>(null);
+  const arriveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const armedSet = useMemo(() => new Set<CrashPoint>(state.armedCrashes), [state.armedCrashes]);
-  const isBusy = submitting || Boolean(state.inFlight);
+  const isBusy = submitting || Boolean(state.inFlight) || isPlaying;
 
   const triggerNodeFlash = useCallback((id: string, status: NodeFlashStatus): void => {
     const existing = flashTimersRef.current.get(id);
@@ -48,7 +67,7 @@ export function LiveDemoApp(): JSX.Element {
 
     setFlashes((prev) => ({ ...prev, [id]: status }));
 
-    const duration = status === 'crash' ? 850 : 680;
+    const duration = status === 'crash' ? 1600 : 1200;
     const timer = setTimeout(() => {
       flashTimersRef.current.delete(id);
       setFlashes((prev) => {
@@ -62,6 +81,85 @@ export function LiveDemoApp(): JSX.Element {
     flashTimersRef.current.set(id, timer);
   }, []);
 
+  const clearPlaybackQueue = useCallback((): void => {
+    if (arriveTimerRef.current) {
+      clearTimeout(arriveTimerRef.current);
+      arriveTimerRef.current = null;
+    }
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
+    }
+    playbackQueueRef.current = [];
+    activeStepRef.current = null;
+    setIsPlaying(false);
+    diagramRef.current?.clearFlows();
+  }, []);
+
+  const applyNodeEvent = useCallback(
+    (ev: Extract<SseEvent, { type: 'node' }>): void => {
+      triggerNodeFlash(ev.id, ev.status);
+      const note = ev.message ?? ev.note;
+      if (note) {
+        setStatusMessage(note);
+      }
+    },
+    [triggerNodeFlash],
+  );
+
+  const applyStateEvent = useCallback((ev: Extract<SseEvent, { type: 'state' }>): void => {
+    if (!ev.state) return;
+    setState((prev) => normalizeDemoState(ev.state, prev));
+    if (typeof ev.state.statusText === 'string' && ev.state.statusText.length > 0) {
+      setStatusMessage(ev.state.statusText);
+    }
+  }, []);
+
+  const runNextPlaybackStep = useCallback((): void => {
+    if (activeStepRef.current) return;
+    const step = playbackQueueRef.current.shift();
+    if (!step) {
+      setIsPlaying(false);
+      return;
+    }
+
+    activeStepRef.current = step;
+    setIsPlaying(true);
+
+    const { from, to, label, color } = step.flow;
+    diagramRef.current?.emitFlow(from, to, label, color, FLOW_DURATION_MS);
+    setStatusMessage(label ? `${from} → ${to} · ${label}` : `${from} → ${to}`);
+
+    arriveTimerRef.current = setTimeout(() => {
+      arriveTimerRef.current = null;
+      const current = activeStepRef.current;
+      if (!current) return;
+      for (const n of current.nodes) {
+        applyNodeEvent(n);
+      }
+      for (const s of current.states) {
+        applyStateEvent(s);
+      }
+      current.nodes = [];
+      current.states = [];
+    }, FLOW_DURATION_MS);
+
+    nextTimerRef.current = setTimeout(() => {
+      nextTimerRef.current = null;
+      const current = activeStepRef.current;
+      activeStepRef.current = null;
+      if (current) {
+        for (const n of current.nodes) {
+          applyNodeEvent(n);
+        }
+        for (const s of current.states) {
+          applyStateEvent(s);
+        }
+      }
+      runNextPlaybackStep();
+    }, STEP_INTERVAL_MS);
+  }, [applyNodeEvent, applyStateEvent]);
+
   const handleSsePayload = useCallback(
     (raw: string): void => {
       if (!raw) return;
@@ -73,27 +171,34 @@ export function LiveDemoApp(): JSX.Element {
       }
 
       if (parsed.type === 'flow') {
-        diagramRef.current?.emitFlow(parsed.from, parsed.to, parsed.label, parsed.color);
+        playbackQueueRef.current.push({ flow: parsed, nodes: [], states: [] });
+        runNextPlaybackStep();
         return;
       }
 
+      const tailStep =
+        playbackQueueRef.current.length > 0
+          ? playbackQueueRef.current[playbackQueueRef.current.length - 1]
+          : activeStepRef.current;
+
       if (parsed.type === 'node') {
-        triggerNodeFlash(parsed.id, parsed.status);
-        const note = parsed.message ?? parsed.note;
-        if (note) {
-          setStatusMessage(note);
+        if (tailStep) {
+          tailStep.nodes.push(parsed);
+        } else {
+          applyNodeEvent(parsed);
         }
         return;
       }
 
       if (parsed.type === 'state' && parsed.state) {
-        setState((prev) => normalizeDemoState(parsed.state, prev));
-        if (typeof parsed.state.statusText === 'string' && parsed.state.statusText.length > 0) {
-          setStatusMessage(parsed.state.statusText);
+        if (tailStep) {
+          tailStep.states.push(parsed);
+        } else {
+          applyStateEvent(parsed);
         }
       }
     },
-    [triggerNodeFlash],
+    [applyNodeEvent, applyStateEvent, runNextPlaybackStep],
   );
 
   // Hydrate initial state on mount
@@ -173,14 +278,15 @@ export function LiveDemoApp(): JSX.Element {
     };
   }, [handleSsePayload]);
 
-  // Clean up pending node flash timers on unmount
+  // Clean up pending node flash timers and playback queue on unmount
   useEffect(() => {
     const timers = flashTimersRef.current;
     return () => {
       timers.forEach((t) => clearTimeout(t));
       timers.clear();
+      clearPlaybackQueue();
     };
-  }, []);
+  }, [clearPlaybackQueue]);
 
   const postJson = useCallback(async (path: string, body?: unknown): Promise<void> => {
     const res = await fetch(`${API_BASE}${path}`, {
@@ -232,6 +338,7 @@ export function LiveDemoApp(): JSX.Element {
 
   const handleModeChange = (mode: DemoMode): void => {
     if (isBusy || mode === state.mode) return;
+    clearPlaybackQueue();
     void updateConfig({ mode });
   };
 
@@ -240,11 +347,21 @@ export function LiveDemoApp(): JSX.Element {
     void updateConfig({ redisEnabled: !state.redisEnabled });
   };
 
+  const handleSelectCrashNode = (nodeId: CrashNodeId): void => {
+    setExpandedCrashNode((prev) => (prev === nodeId ? null : nodeId));
+  };
+
   const handleToggleCrash = (point: CrashPoint): void => {
     if (isBusy) return;
     const next = armedSet.has(point)
       ? state.armedCrashes.filter((c) => c !== point)
       : [...state.armedCrashes, point];
+    void updateConfig({ armedCrashes: next });
+  };
+
+  const handleClearNodeCrashes = (nodeId: CrashNodeId): void => {
+    if (isBusy) return;
+    const next = state.armedCrashes.filter((c) => crashNodeForPoint(c) !== nodeId);
     void updateConfig({ armedCrashes: next });
   };
 
@@ -275,7 +392,8 @@ export function LiveDemoApp(): JSX.Element {
   };
 
   const handleReset = async (): Promise<void> => {
-    if (isBusy) return;
+    if (submitting) return;
+    clearPlaybackQueue();
     setSubmitting(true);
     try {
       await postJson('/api/reset');
@@ -358,7 +476,7 @@ export function LiveDemoApp(): JSX.Element {
 
           <button
             type="button"
-            disabled={isBusy}
+            disabled={submitting}
             onClick={() => void handleReset()}
             className="px-2 py-1 rounded-md text-xs font-semibold border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition disabled:opacity-50"
             title="Reset"
@@ -375,12 +493,25 @@ export function LiveDemoApp(): JSX.Element {
         mode={state.mode}
         redisEnabled={state.redisEnabled}
         armedCrashes={armedSet}
+        expandedCrashNode={expandedCrashNode}
         flashes={flashes}
         offsetCount={state.metrics.orders}
         disabled={isBusy}
-        onToggleCrash={handleToggleCrash}
+        onSelectCrashNode={handleSelectCrashNode}
         onToggleRedis={handleToggleRedis}
       />
+
+      {/* Expandable Node Code & Per-Line Crash Breakpoint Inspector */}
+      {expandedCrashNode ? (
+        <CrashCodePanel
+          nodeId={expandedCrashNode}
+          armedCrashes={armedSet}
+          disabled={isBusy}
+          onToggleCrash={handleToggleCrash}
+          onClearNode={handleClearNodeCrashes}
+          onClose={() => setExpandedCrashNode(null)}
+        />
+      ) : null}
 
       {/* Compact Legend + Telemetry + Readiness Strip */}
       <footer className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs font-mono">

@@ -1,7 +1,7 @@
 'use client';
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
-import type { CrashPoint, DemoMode, NodeFlashStatus } from '@/types/demo';
+import { crashNodeForPoint, type CrashNodeId, type CrashPoint, type DemoMode, type NodeFlashStatus } from '@/types/demo';
 import { InfraNode } from '@/components/InfraNode';
 import {
   TOPOLOGIES,
@@ -13,24 +13,36 @@ import {
 } from '@/components/topologies';
 
 export interface SystemDiagramHandle {
-  emitFlow: (from: string, to: string, label?: string, color?: string) => void;
+  emitFlow: (from: string, to: string, label?: string, color?: string, durationMs?: number) => void;
+  clearFlows: () => void;
 }
 
 export interface SystemDiagramProps {
   mode: DemoMode;
   redisEnabled: boolean;
   armedCrashes: ReadonlySet<CrashPoint>;
+  expandedCrashNode?: CrashNodeId | null;
   flashes: Readonly<Record<string, NodeFlashStatus>>;
   offsetCount: number;
   disabled?: boolean;
-  onToggleCrash: (point: CrashPoint) => void;
+  onSelectCrashNode: (nodeId: CrashNodeId) => void;
   onToggleRedis: () => void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>(function SystemDiagram(
-  { mode, redisEnabled, armedCrashes, flashes, offsetCount, disabled = false, onToggleCrash, onToggleRedis },
+  {
+    mode,
+    redisEnabled,
+    armedCrashes,
+    expandedCrashNode = null,
+    flashes,
+    offsetCount,
+    disabled = false,
+    onSelectCrashNode,
+    onToggleRedis,
+  },
   ref,
 ): JSX.Element {
   const topology = TOPOLOGIES[mode];
@@ -63,35 +75,39 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
     });
   }, [topology.edges, nodeMap]);
 
-  useEffect(() => {
+  const clearFlows = useCallback((): void => {
     const packetsLayer = packetsLayerRef.current;
     const frames = activeAnimationFrames.current;
     const counts = activeEdgeCounts.current;
     const paths = pathRefs.current;
+    frames.forEach((rafId) => cancelAnimationFrame(rafId));
+    frames.clear();
+    counts.clear();
+    paths.forEach((el, id) => {
+      el.classList.remove('edge-active');
+      el.setAttribute('stroke', 'var(--muted-foreground)');
+      const parts = id.split('-');
+      const fromId = parts[1] ?? '';
+      const toId = parts[2] ?? '';
+      const dashed = isOptOrDashedEdge(fromId, toId);
+      el.setAttribute(
+        'stroke-opacity',
+        toId === 'redis' && !redisEnabledRef.current ? '0.12' : dashed ? '0.34' : '0.48',
+      );
+    });
+    if (packetsLayer) {
+      packetsLayer.innerHTML = '';
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
-      frames.forEach((rafId) => cancelAnimationFrame(rafId));
-      frames.clear();
-      counts.clear();
-      paths.forEach((el, id) => {
-        el.classList.remove('edge-active');
-        el.setAttribute('stroke', 'var(--muted-foreground)');
-        const parts = id.split('-');
-        const fromId = parts[1] ?? '';
-        const toId = parts[2] ?? '';
-        const dashed = isOptOrDashedEdge(fromId, toId);
-        el.setAttribute(
-          'stroke-opacity',
-          toId === 'redis' && !redisEnabledRef.current ? '0.12' : dashed ? '0.34' : '0.48',
-        );
-      });
-      if (packetsLayer) {
-        packetsLayer.innerHTML = '';
-      }
+      clearFlows();
     };
-  }, [mode]);
+  }, [mode, clearFlows]);
 
   const emitFlow = useCallback(
-    (from: string, to: string, label?: string, color?: string): void => {
+    (from: string, to: string, label?: string, color?: string, durationMs = 1650): void => {
       const packetsLayer = packetsLayerRef.current;
       if (!packetsLayer) return;
 
@@ -126,7 +142,6 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
       }
 
       const resolvedColor = resolveColorValue(color);
-      const durationMs = 460;
 
       if (!isTempPath) {
         const nextCount = (activeEdgeCounts.current.get(id) ?? 0) + 1;
@@ -202,7 +217,7 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
     [nodeMap],
   );
 
-  useImperativeHandle(ref, () => ({ emitFlow }), [emitFlow]);
+  useImperativeHandle(ref, () => ({ emitFlow, clearFlows }), [emitFlow, clearFlows]);
 
   return (
     <div
@@ -253,19 +268,30 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
 
         <g>
           {topology.nodes.map((node) => {
-            const crashPoint = node.crashPoint;
-            const isArmed = Boolean(crashPoint && armedCrashes.has(crashPoint));
+            const crashNode = node.crashPoint;
+            let armedCount = 0;
+            if (crashNode) {
+              for (const point of armedCrashes) {
+                if (crashNodeForPoint(point) === crashNode) {
+                  armedCount += 1;
+                }
+              }
+            }
+            const isArmed = armedCount > 0;
+            const isExpanded = Boolean(crashNode && expandedCrashNode === crashNode);
             return (
               <InfraNode
                 key={node.id}
                 node={node}
                 isArmed={isArmed}
+                armedCount={armedCount}
+                isExpanded={isExpanded}
                 redisEnabled={redisEnabled}
                 offsetCount={offsetCount}
                 flashStatus={flashes[node.id]}
                 disabled={disabled}
                 onToggleCrash={() => {
-                  if (crashPoint) onToggleCrash(crashPoint);
+                  if (crashNode) onSelectCrashNode(crashNode);
                 }}
                 onToggleRedis={onToggleRedis}
               />
