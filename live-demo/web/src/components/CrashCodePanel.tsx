@@ -46,9 +46,6 @@ export function CrashCodePanel({
           </span>
           <span className="text-[12.5px] font-bold text-[var(--foreground)]">{spec.title}</span>
           <span className="text-[11px] font-mono text-[var(--muted-foreground)]">{spec.fileHint}</span>
-          <span className="text-[11px] text-[var(--muted-foreground)] hidden sm:inline">
-            — click a highlighted line to arm crash
-          </span>
         </div>
 
         <div className="flex items-center gap-1.5">

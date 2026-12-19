@@ -321,7 +321,7 @@ export class DemoEngine {
         onBeforePublish: async (msg) => {
           if (this.consumeCrash('relay:after_claim')) {
             this.eventBus.emitFlow('db', 'relay', 'Crash pre-publish', 'crash');
-            this.eventBus.emitNode('relay', 'crash', 'Crashed after claimBatch() lease — lease will expire & re-claim');
+            this.eventBus.emitNode('relay', 'crash', 'Crashed after claimBatch() lease');
             this.eventBus.emitState(this.getState());
             throw new RetryableError(
               `Simulated relay crash after claimBatch for ${msg.id} (before publish)`,
@@ -909,7 +909,7 @@ export class DemoEngine {
     if (movement.status === 'ALREADY_COMMITTED') {
       this.dedupedCount += 1;
       this.eventBus.emitFlow('broker1', 'worker', 'Local ledger hit (0 Stripe)', 'opt');
-      this.eventBus.emitNode('worker', 'opt', 'Already committed in DB — skipped Stripe');
+      this.eventBus.emitNode('worker', 'opt', 'Already committed in DB');
       this.eventBus.emitState(this.getState());
       return;
     }
@@ -931,7 +931,7 @@ export class DemoEngine {
 
     if (this.consumeCrash('down:transient_once')) {
       this.eventBus.emitFlow(brokerNode, 'down', '503 (will retry)', 'warn');
-      this.eventBus.emitNode('down', 'crash', 'Shipping 503 once — broker will retry');
+      this.eventBus.emitNode('down', 'crash', 'Shipping 503 (retrying)');
       this.eventBus.emitState(this.getState());
       throw new RetryableError(
         `Simulated transient shipping 503 for ${payload.orderId} (attempt ${msg.attempt})`,

@@ -122,8 +122,10 @@ export function ServiceShape({
         fill={node.accent ?? 'var(--primary)'}
         opacity={isOpt ? 0.55 : 0.9}
       />
-      <circle cx={node.x + 20} cy={node.y + 22} r={3.5} fill={dotColor} />
-      <text x={node.x + 30} y={node.y + 26} fill="var(--foreground)" fontSize={13} fontWeight={700}>
+      {flashStatus || isArmed ? (
+        <circle cx={node.x + 20} cy={node.y + 22} r={3.5} fill={dotColor} />
+      ) : null}
+      <text x={node.x + (flashStatus || isArmed ? 30 : 20)} y={node.y + 26} fill="var(--foreground)" fontSize={13} fontWeight={700}>
         {node.title}
       </text>
       <text

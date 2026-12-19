@@ -191,7 +191,7 @@ describe('LiveDemoApp', () => {
 
     await waitFor(() => expect(screen.getByText('$299.98')).toBeInTheDocument());
 
-    await user.click(screen.getByRole('button', { name: 'Redis OPT: ON' }));
+    await user.click(screen.getByRole('button', { name: 'Redis: ON' }));
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:4000/api/config',
       expect.objectContaining({
@@ -199,11 +199,11 @@ describe('LiveDemoApp', () => {
         body: JSON.stringify({ redisEnabled: false }),
       }),
     );
-    expect(screen.getByRole('button', { name: 'Redis OPT: OFF (PG)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Redis: OFF' })).toBeInTheDocument();
 
     // Expanding Order API opens its code snippet inspector and lets the user toggle exact crash lines
     await user.click(screen.getByRole('button', { name: 'Inspect code & toggle crash points on Order API' }));
-    const beforeCommitBtn = screen.getByRole('button', { name: /Crash before DB COMMIT/i });
+    const beforeCommitBtn = screen.getByRole('button', { name: /crash before DB COMMIT/i });
     await user.click(beforeCommitBtn);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:4000/api/config',
@@ -215,7 +215,7 @@ describe('LiveDemoApp', () => {
       }),
     );
 
-    const afterCommitBtn = screen.getByRole('button', { name: /Crash after COMMIT, before HTTP 201/i });
+    const afterCommitBtn = screen.getByRole('button', { name: /crash after COMMIT, before HTTP 201/i });
     await user.click(afterCommitBtn);
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:4000/api/config',
@@ -227,7 +227,7 @@ describe('LiveDemoApp', () => {
       }),
     );
 
-    await user.click(screen.getByRole('button', { name: '▶ Send $149.99 Tx' }));
+    await user.click(screen.getByRole('button', { name: 'Send $149.99' }));
     expect(fetchMock).toHaveBeenCalledWith(
       'http://localhost:4000/api/transactions',
       expect.objectContaining({
@@ -252,7 +252,7 @@ describe('LiveDemoApp', () => {
     expect(screen.getByRole('button', { name: 'Kafka' })).toHaveAttribute('aria-pressed', 'false');
 
     fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: 'DB unavailable' }), { status: 500 }));
-    await user.click(screen.getByRole('button', { name: '▶ Send $149.99 Tx' }));
+    await user.click(screen.getByRole('button', { name: 'Send $149.99' }));
     await waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent('Failed to send transaction');
     });
@@ -267,7 +267,7 @@ describe('LiveDemoApp', () => {
     const es = MockEventSource.instances[0];
     expect(es).toBeDefined();
 
-    expect(screen.queryByRole('button', { name: '↺ Replay DLQ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Replay DLQ' })).not.toBeInTheDocument();
 
     act(() => {
       es?.emitOpen();
@@ -287,7 +287,7 @@ describe('LiveDemoApp', () => {
       });
     });
 
-    const replayBtn = screen.getByRole('button', { name: '↺ Replay DLQ' });
+    const replayBtn = screen.getByRole('button', { name: 'Replay DLQ' });
     expect(replayBtn).toBeInTheDocument();
 
     await user.click(replayBtn);

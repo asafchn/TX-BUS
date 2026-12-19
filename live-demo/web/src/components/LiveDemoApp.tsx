@@ -36,7 +36,7 @@ const INFRA_ITEMS: readonly { key: InfraKey; label: string }[] = [
   { key: 'rmq', label: 'RMQ' },
 ];
 
-const DEFAULT_HINT = 'Click any ⚡ node to inspect code & arm crash lines · 1s/step';
+const DEFAULT_HINT = 'Ready';
 
 export function LiveDemoApp(): JSX.Element {
   const [state, setState] = useState<DemoState>(DEFAULT_DEMO_STATE);
@@ -368,7 +368,7 @@ export function LiveDemoApp(): JSX.Element {
   const handleSendTransaction = async (): Promise<void> => {
     if (isBusy) return;
     setSubmitting(true);
-    setStatusMessage('Tx in flight...');
+    setStatusMessage('Sending...');
     try {
       await postJson('/api/transactions', { amountCents: 14999 });
     } catch {
@@ -381,7 +381,7 @@ export function LiveDemoApp(): JSX.Element {
   const handleReplayDlq = async (): Promise<void> => {
     if (isBusy || state.metrics.dlq === 0) return;
     setSubmitting(true);
-    setStatusMessage('↺ Replaying DLQ via Postgres Outbox...');
+    setStatusMessage('Replaying DLQ');
     try {
       await postJson('/api/dlq/replay');
     } catch {
@@ -451,7 +451,7 @@ export function LiveDemoApp(): JSX.Element {
             style={{ borderColor: 'var(--chart-2-border-soft)' }}
             title="Toggle optional Redis fast-path cache"
           >
-            {state.redisEnabled ? 'Redis OPT: ON' : 'Redis OPT: OFF (PG)'}
+            {state.redisEnabled ? 'Redis: ON' : 'Redis: OFF'}
           </button>
 
           <button
@@ -460,7 +460,7 @@ export function LiveDemoApp(): JSX.Element {
             onClick={() => void handleSendTransaction()}
             className="px-3 py-1 rounded-md text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 active:scale-[0.98] transition disabled:opacity-50"
           >
-            ▶ Send $149.99 Tx
+            Send $149.99
           </button>
 
           {state.metrics.dlq > 0 ? (
@@ -470,7 +470,7 @@ export function LiveDemoApp(): JSX.Element {
               onClick={() => void handleReplayDlq()}
               className="px-2.5 py-1 rounded-md text-xs font-semibold bg-[var(--warning)] text-[var(--primary-foreground)] hover:opacity-90 transition disabled:opacity-50"
             >
-              ↺ Replay DLQ
+              Replay DLQ
             </button>
           ) : null}
 
@@ -513,21 +513,9 @@ export function LiveDemoApp(): JSX.Element {
         />
       ) : null}
 
-      {/* Compact Legend + Telemetry + Readiness Strip */}
+      {/* Telemetry + Readiness Strip */}
       <footer className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs font-mono">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className="px-1.5 py-0.5 rounded font-bold border text-[var(--primary)]"
-            style={{
-              backgroundColor: 'var(--primary-soft)',
-              borderColor: 'var(--primary-border-soft)',
-            }}
-          >
-            MUST
-          </span>
-          <span className="px-1.5 py-0.5 rounded bg-[var(--card)] border border-dashed border-[var(--muted-foreground)] text-[var(--muted-foreground)]">
-            OPT
-          </span>
           <span className="px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)]">
             Orders <strong className="text-[var(--foreground)]">{state.metrics.orders}</strong>
           </span>
