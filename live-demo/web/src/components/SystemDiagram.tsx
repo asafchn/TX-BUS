@@ -107,7 +107,7 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
   }, [mode, clearFlows]);
 
   const emitFlow = useCallback(
-    (from: string, to: string, label?: string, color?: string, durationMs = 1650): void => {
+    (from: string, to: string, label?: string, color?: string, durationMs = 820): void => {
       const packetsLayer = packetsLayerRef.current;
       if (!packetsLayer) return;
 

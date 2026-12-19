@@ -311,15 +311,15 @@ describe('LiveDemoApp', () => {
       es?.emitMessage({ type: 'flow', from: 'api', to: 'db', label: 'Order + Outbox', color: 'ok' });
     });
 
-    // First hop is active now; second hop waits 2000ms
+    // First hop is active now; second hop waits 1000ms
     expect(screen.getByRole('status')).toHaveTextContent('client → api · $149.99');
     act(() => {
-      vi.advanceTimersByTime(1000);
+      vi.advanceTimersByTime(500);
     });
     expect(screen.getByRole('status')).toHaveTextContent('client → api · $149.99');
 
     act(() => {
-      vi.advanceTimersByTime(1100);
+      vi.advanceTimersByTime(600);
     });
     expect(screen.getByRole('status')).toHaveTextContent('api → db · Order + Outbox');
 

@@ -19,8 +19,8 @@ import {
 } from '@/types/demo';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
-const STEP_INTERVAL_MS = 2000;
-const FLOW_DURATION_MS = 1650;
+const STEP_INTERVAL_MS = 1000;
+const FLOW_DURATION_MS = 820;
 
 interface PlaybackStep {
   flow: Extract<SseEvent, { type: 'flow' }>;
@@ -36,7 +36,7 @@ const INFRA_ITEMS: readonly { key: InfraKey; label: string }[] = [
   { key: 'rmq', label: 'RMQ' },
 ];
 
-const DEFAULT_HINT = 'Click any ⚡ node to inspect code & arm crash lines · 2s/step';
+const DEFAULT_HINT = 'Click any ⚡ node to inspect code & arm crash lines · 1s/step';
 
 export function LiveDemoApp(): JSX.Element {
   const [state, setState] = useState<DemoState>(DEFAULT_DEMO_STATE);
@@ -67,7 +67,7 @@ export function LiveDemoApp(): JSX.Element {
 
     setFlashes((prev) => ({ ...prev, [id]: status }));
 
-    const duration = status === 'crash' ? 1600 : 1200;
+    const duration = status === 'crash' ? 1100 : 850;
     const timer = setTimeout(() => {
       flashTimersRef.current.delete(id);
       setFlashes((prev) => {
