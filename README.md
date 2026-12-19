@@ -7,28 +7,28 @@ TxBus is a fault-tolerant, adapter-based messaging toolkit built for systems whe
 ## Philosophy
 
 - **Pit of Success defaults**: Transactional outbox, ack-last delivery, owner-fenced leases (`workerId` / `fenceToken`), bounded RabbitMQ prefetch, Quorum Queues, and Kafka batch offset guards are enforced by default.
-- **Zero broker/ORM lock-in**: External clients are accepted via minimal structural interfaces (`SqlExecutor`, `RedisLikeClient`, `KafkaClientLike`, `SqsTransport`, `AmqpConfirmChannelLike`) — bring `pg`, Prisma, Drizzle, `ioredis`, `node-redis`, `kafkajs`, `@aws-sdk/client-sqs`, or `amqplib` at whatever version your app already uses.
-- **Hybrid routing out of the box**: Route high-throughput event streams to Kafka, slow/flaky background jobs to SQS, and priority or wildcard/headers notifications to RabbitMQ from one unified `createTxBus` API.
+- **Zero DB, CDC, or broker lock-in**: `@txbus/core` has zero database or broker dependencies — it only speaks 4 small interfaces (`OutboxStoreAdapter<TTx>`, `IdempotencyStore`, `DeadLetterStore<TTx>`, `MessageBrokerAdapter`). `OutboxRelay` uses portable lease-fenced polling (**no CDC, Debezium, or WAL replication required**), so it works on PostgreSQL, MySQL, MongoDB, DynamoDB, SQLite, or any transactional store. External clients use minimal structural interfaces — bring `pg`, Prisma, Drizzle, `ioredis`, `node-redis`, `kafkajs`, `@aws-sdk/client-sqs`, `amqplib`, or your own driver at whatever version your app already uses.
+- **Single-broker or hybrid routing**: Start with a single broker (SQS-only, Kafka-only, RabbitMQ-only, or a custom adapter) or route high-throughput streams to Kafka, slow/flaky jobs to SQS, and priority/wildcard notifications to RabbitMQ from one unified `createTxBus` API.
 - **Zero-infra testing & live Docker sandbox**: `@txbus/adapter-memory` ships deterministic clocks, simulated crash profiles (`sqs`, `rabbitmq`, `kafka`), and reusable contract suites (`verifyOutboxStoreContract`, `verifyIdempotencyStoreContract`, `verifyDeadLetterStoreContract`), while `live-demo/` runs the full stack against real Postgres, Redis, Redpanda, LocalStack, and RabbitMQ.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  App["App Service<br/>(DB Transaction)"] -->|"enqueueInTx()"| Outbox[("txbus_outbox<br/>(Postgres / Memory)")]
-  Outbox -->|"claimBatch() + lease"| Relay["OutboxRelay<br/>(markPublished after confirm)"]
-  Relay -->|"RouteResolver"| Router{"Hybrid Router"}
+  App["App Service<br/>(Any DB Transaction)"] -->|"enqueueInTx()"| Outbox[("Outbox Store<br/>(Any DB w/ Tx — No CDC)")]
+  Outbox -->|"claimBatch() + lease"| Relay["OutboxRelay<br/>(Lease-Fenced Polling)"]
+  Relay -->|"RouteResolver"| Router{"Single or Hybrid Router"}
 
   Router -->|"order.created"| Kafka["Kafka<br/>(Ordered Partitions + Replay)"]
   Router -->|"shipping.label"| SQS["AWS SQS<br/>(Visibility Heartbeat + Redrive)"]
-  Router -->|"notify.*"| Rabbit["RabbitMQ<br/>(Quorum / Priority / Topic & Headers)"]
+  Router -->|"notify.*"| Rabbit["RabbitMQ / Custom<br/>(Quorum / Priority / Topic & Headers)"]
 
   Kafka -->|"batch.lastOffset() after settle"| Consumer["Idempotent Consumers<br/>(createIdempotencyMiddleware +<br/>executeMoneyMovement)"]
   SQS -->|"deleteMessage() last"| Consumer
   Rabbit -->|"ack() last"| Consumer
 
   Consumer -->|"NonRetryableError / maxRetries"| DLQ["Broker DLQ"]
-  DLQ -->|"DlqRemediationWorker"| DlqTable[("txbus_dead_letters")]
+  DLQ -->|"DlqRemediationWorker"| DlqTable[("Dead-Letter Store<br/>(Any DB)")]
   DlqTable -->|"ReplayController.replayInTx()"| Outbox
 ```
 
@@ -47,48 +47,52 @@ flowchart LR
 | In-Memory E2E Demo | [`examples/ecommerce-money-flow`](examples/ecommerce-money-flow/src/index.ts) | Zero-infra runnable hybrid checkout -> Stripe charge -> shipping -> notification -> crash & DLQ replay walkthrough |
 | Live Docker Demo | [`live-demo/`](live-demo/README.md) | Interactive UI + real Postgres, Redis, Redpanda (Kafka), LocalStack (SNS+SQS), and RabbitMQ with live crash injection |
 
-## Quick-Start: Hybrid Routing with `createTxBus`
+## Quick-Start: Infrastructure-Agnostic Routing with `createTxBus`
+
+`createTxBus` is **database-, broker-, and CDC-agnostic**. Plug in any `OutboxStoreAdapter<TTx>`, `IdempotencyStore`, `DeadLetterStore<TTx>`, and **one or more** `MessageBrokerAdapter`s — whether you run PostgreSQL, MySQL, MongoDB, DynamoDB, SQLite, Redis, Kafka, SQS, RabbitMQ, NATS, or a custom store.
 
 ```ts
 import { createTxBus, executeMoneyMovement } from '@txbus/core';
-import {
-  postgresDeadLetters,
-  postgresIdempotency,
-  postgresOutbox,
-  withPostgresTransaction,
-} from '@txbus/adapter-postgres';
-import { kafkaBroker } from '@txbus/adapter-kafka';
-import { sqsBroker, fromAwsSqsClient } from '@txbus/adapter-sqs';
-import { rabbitmqBroker } from '@txbus/adapter-rabbitmq';
+import type {
+  DeadLetterStore,
+  IdempotencyStore,
+  MessageBrokerAdapter,
+  OutboxStoreAdapter,
+} from '@txbus/core';
+
+// Plug in built-in adapters (@txbus/adapter-postgres, @txbus/adapter-redis,
+// @txbus/adapter-memory, @txbus/adapter-kafka, @txbus/adapter-sqs, @txbus/adapter-rabbitmq)
+// OR your own adapters for MySQL, MongoDB, DynamoDB, SQLite, NATS, etc.
+// See `recipes/custom-adapter-template.ts` and `docs/INTEGRATION_RECIPES.md`.
+declare const outbox: OutboxStoreAdapter<MyDbTx>;
+declare const idempotency: IdempotencyStore; // Primary DB, Redis (optional), DynamoDB, etc.
+declare const deadLetters: DeadLetterStore<MyDbTx>;
+declare const primaryBroker: MessageBrokerAdapter; // Use 1 broker OR mix multiple for hybrid routing
+declare const jobsBroker: MessageBrokerAdapter;
+declare const notifyBroker: MessageBrokerAdapter;
 
 const bus = createTxBus({
-  outbox: postgresOutbox(pool),
-  idempotency: postgresIdempotency(pool),
-  deadLetters: postgresDeadLetters(pool),
+  outbox,
+  idempotency,
+  deadLetters,
+  // Single-broker setup: `{ default: primaryBroker }` — or hybrid multi-broker routing:
   brokers: {
-    kafka: kafkaBroker({ client: kafkaJsClient }),
-    sqs: sqsBroker({
-      transport: fromAwsSqsClient(sqsClient),
-      queueUrls: { 'shipping.label': process.env.SHIPPING_SQS_URL! },
-      dlqUrls: { 'shipping.label': process.env.SHIPPING_DLQ_URL! },
-    }),
-    rabbit: rabbitmqBroker({ channel: amqpConfirmChannel }),
+    stream: primaryBroker, // e.g., kafkaBroker(...)
+    jobs: jobsBroker,      // e.g., sqsBroker(...)
+    notify: notifyBroker,  // e.g., rabbitmqBroker(...) or custom adapter
   },
   routes: {
-    'order.created': 'kafka',
-    'shipping.label': 'sqs',
-    'notify.#': 'rabbit',
+    'order.created': 'stream',
+    'shipping.label': 'jobs',
+    'notify.#': 'notify',
   },
-  defaultBroker: 'sqs',
+  defaultBroker: 'jobs',
 });
 
-// 1. Atomic domain write + outbox enqueue inside one DB transaction
-await withPostgresTransaction(pool, async (tx) => {
-  await tx.query('INSERT INTO orders (id, status, amount_cents) VALUES ($1, $2, $3)', [
-    orderId,
-    'PENDING_PAYMENT',
-    4999,
-  ]);
+// 1. Atomic domain write + outbox enqueue inside your database's native transaction
+//    (Postgres, MySQL, SQLite, MongoDB multi-doc tx, DynamoDB TransactWriteItems, etc.)
+await db.transaction(async (tx) => {
+  await ordersRepo.insertInTx(tx, { id: orderId, status: 'PENDING_PAYMENT', amountCents: 4999 });
   await bus.enqueueInTx(tx, {
     destination: 'order.created',
     partitionKey: orderId,
@@ -97,7 +101,8 @@ await withPostgresTransaction(pool, async (tx) => {
   });
 });
 
-// 2. Background relay publishes from outbox -> resolved broker -> marks published
+// 2. Background relay polls outbox with lease-fenced claiming -> publishes -> marks published
+//    (Zero CDC / Debezium / WAL replication slots required — works on any DB!)
 const relay = bus.createRelay({ publishConcurrency: 4 });
 relay.start();
 
@@ -112,7 +117,7 @@ await bus.subscribe('order.created', async (msg) => {
     externalIdempotencyKey: `charge-order-${orderId}`,
     headers: msg.headers, // preserves x-txbus-original-occurred-at & x-txbus-replayed-from
     messageTimestamp: new Date(orderCreatedAt), // domain timestamp — never bare broker delivery msg.timestamp
-    findExistingLocalRecord: () => findPaymentByOrderId(pool, orderId),
+    findExistingLocalRecord: () => paymentsRepo.findByOrderId(orderId),
     executeExternalEffect: (key) =>
       stripe.charges.create(
         { amount: amountCents, currency: 'usd', metadata: { orderId } },
@@ -124,8 +129,8 @@ await bus.subscribe('order.created', async (msg) => {
       return res.data[0] ?? null;
     },
     commitInTransaction: (charge) =>
-      withPostgresTransaction(pool, async (tx) => {
-        const payment = await insertPaymentInTx(tx, orderId, charge.id);
+      db.transaction(async (tx) => {
+        const payment = await paymentsRepo.insertInTx(tx, { orderId, chargeId: charge.id });
         await bus.enqueueInTx(tx, {
           destination: 'shipping.label',
           payload: { orderId, paymentId: payment.id },
@@ -136,7 +141,9 @@ await bus.subscribe('order.created', async (msg) => {
 });
 ```
 
-> **>24h Stale Replay Guard**: `@txbus/core` stamps `x-txbus-original-occurred-at` on `buildOutboxMessage` (and preserves it in `PostgresDeadLetterStore.replayInTx`), uses a conservative **23-hour** window against Stripe's 24h idempotency cache, and force-reconciles whenever `x-txbus-replayed-from` is present.
+> **Zero CDC Required & Any Infrastructure**: `OutboxRelay` uses portable lease-fenced polling (`claimBatch`) — **no Debezium, no Postgres WAL logical replication slots, and no binlog connectors required**. Built-in adapters cover PostgreSQL, Redis (optional fast-path), Kafka, AWS SQS/SNS, RabbitMQ, and In-Memory; for MySQL, MongoDB, DynamoDB, SQLite, or another broker, copy [`recipes/custom-adapter-template.ts`](recipes/custom-adapter-template.ts) and verify it with `@txbus/adapter-memory`'s contract suites (`verifyOutboxStoreContract`, `verifyIdempotencyStoreContract`, `verifyDeadLetterStoreContract`). For concrete Postgres + Kafka/SQS/RabbitMQ wiring, see [`recipes/`](recipes/README.md) and [`docs/INTEGRATION_RECIPES.md`](docs/INTEGRATION_RECIPES.md).
+>
+> **>24h Stale Replay Guard**: `@txbus/core` stamps `x-txbus-original-occurred-at` on `buildOutboxMessage` (and `DeadLetterStore.replayInTx` preserves it across DLQ replays), uses a conservative **23-hour** window against Stripe's 24h idempotency cache, and force-reconciles whenever `x-txbus-replayed-from` is present.
 
 ## Broker Decision "Finger Rules"
 

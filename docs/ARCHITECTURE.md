@@ -1,6 +1,14 @@
 # Architecture, Hybrid Routing & Scaling Guide
 
-TxBus is designed around **workload-fit hybrid messaging**: no single broker excels at every messaging workload, so `@txbus/core` lets you route each destination pattern to the broker whose durability, ordering, and queuing semantics match the job.
+TxBus is designed around **infrastructure-agnostic, workload-fit messaging**: `@txbus/core` has zero database, CDC, or broker dependencies, so you can pair **any transactional datastore** with **one broker or a hybrid mix of brokers** whose durability, ordering, and queuing semantics match each workload.
+
+---
+
+## 0. Infrastructure-Agnostic & Zero-CDC Design
+
+- **Any Database, Zero CDC Required**: `OutboxRelay` uses portable lease-fenced polling (`OutboxStoreAdapter.claimBatch`) rather than database-specific CDC, WAL logical replication slots, or binlog tailing (Debezium). Any datastore with atomic transactions — PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, CockroachDB, MongoDB (multi-document transactions), or DynamoDB (`TransactWriteItems`) — can back `OutboxStoreAdapter<TTx>` and `DeadLetterStore<TTx>`.
+- **Single-Broker or Hybrid**: Pass one broker (`brokers: { default: sqs }` or `{ default: kafka }` or `{ default: rabbit }` or a custom adapter) to keep ops minimal, or combine multiple brokers under `RouteResolver` as workloads diversify.
+- **Optional Fast-Path Cache**: Redis (`@txbus/adapter-redis`) is strictly an optional latency optimization. `IdempotencyStore` works directly against your primary database or any atomic key-value store.
 
 ---
 
@@ -44,7 +52,7 @@ Each `MessageBrokerAdapter` declares its native `BrokerCapabilities`. When `stri
 
 ### Horizontal `OutboxRelay` Pods
 - Run multiple `OutboxRelay` instances across pods; each instance gets a unique `workerId` (`relay-${randomUUID()}` by default).
-- `PostgresOutboxStore.claimBatch()` uses `FOR UPDATE SKIP LOCKED` inside an atomic `UPDATE ... RETURNING *`, so multiple pods claim disjoint batches with zero row lock contention.
+- `OutboxStoreAdapter.claimBatch()` enforces atomic disjoint claiming per database — for example, `FOR UPDATE SKIP LOCKED` inside `UPDATE ... RETURNING *` on PostgreSQL (or MySQL 8+), atomic `findOneAndUpdate` on MongoDB, or conditional lease updates on DynamoDB — with **zero CDC infrastructure** required.
 - Tune `batchSize` (default `50`), `pollIntervalMs` (default `500`), `leaseDurationMs` (default `30_000`), and `publishConcurrency` (default `1`). When `publishConcurrency > 1`, `OutboxRelay` preserves FIFO ordering per non-empty `partitionKey` lane and releases remaining lane leases if an earlier message fails. Keep `leaseDurationMs` comfortably above worst-case broker publish latency.
 
 ### Kafka Partitions, Concurrency & Rebalance Storms

@@ -1,6 +1,8 @@
 # Integration Recipes (Clone, Vendor, or Install)
 
-TxBus has **zero runtime dependencies** on database drivers, ORMs, Redis clients, or broker SDKs. Every integration point is a small structural TypeScript interface, so you can adopt TxBus incrementally in any existing Node.js codebase.
+TxBus has **zero runtime dependencies** on database drivers, ORMs, CDC connectors, Redis clients, or broker SDKs. Every integration point is a small structural TypeScript interface (`OutboxStoreAdapter<TTx>`, `IdempotencyStore`, `DeadLetterStore<TTx>`, `MessageBrokerAdapter`), so you can adopt TxBus incrementally on **any database and any broker stack** without CDC/WAL replication.
+
+> **Not using PostgreSQL?** PostgreSQL is just one built-in adapter. Because `OutboxRelay` uses portable lease-fenced polling (`claimBatch`) with **zero CDC/Debezium requirements**, you can run TxBus on **MySQL, MariaDB, SQL Server, SQLite, MongoDB (multi-document transactions), DynamoDB (`TransactWriteItems`), or any transactional datastore** by implementing the small interfaces in [`recipes/custom-adapter-template.ts`](../recipes/custom-adapter-template.ts) and validating them with the [Section 4 contract suites](#4-production-composition-root-recipes--custom-adapters).
 
 ---
 
@@ -22,7 +24,7 @@ If your team prefers zero third-party messaging dependencies in `package.json`:
 
 ---
 
-## 1. PostgreSQL Migrations & Driver Bridging (`SqlExecutor` / `SqlPoolLike`)
+## 1. Built-In PostgreSQL Adapter & Driver Bridging (Optional)
 
 ### Apply the Schema Migration
 Run [`packages/adapter-postgres/sql/001_txbus_schema.sql`](../packages/adapter-postgres/sql/001_txbus_schema.sql) (or load `TXBUS_POSTGRES_MIGRATION_SQL` / `getPostgresMigrationSql('your_schema')` from `@txbus/adapter-postgres`). It creates:
