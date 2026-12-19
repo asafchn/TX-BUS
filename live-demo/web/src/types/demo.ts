@@ -242,6 +242,16 @@ export interface DemoState {
 
 export type NodeFlashStatus = 'ok' | 'crash' | 'warn' | 'opt';
 
+export interface TraceStep {
+  index: number;
+  from: string;
+  to: string;
+  label?: string;
+  color?: string;
+  isCrash: boolean;
+  isRemediation?: boolean;
+}
+
 export type SseEvent =
   | {
       type: 'flow';

@@ -240,6 +240,36 @@ export function computeEdgePath(a: TopologyNode, b: TopologyNode): string {
   return `M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ey}, ${ex - 4} ${ey}`;
 }
 
+export function computeEdgeMidpoint(a: TopologyNode, b: TopologyNode): { x: number; y: number } {
+  if (a.id === 'security' && b.id === 'redis') {
+    const sx = a.x + a.w - 56;
+    const ex = b.x + 28;
+    return { x: (sx + ex) / 2, y: 16 };
+  }
+  if ((a.x === b.x && a.y + a.h < b.y) || (a.id === 'api' && b.id === 'db')) {
+    const x = a.x + a.w / 2;
+    return { x, y: (a.y + a.h + (b.y - 3)) / 2 };
+  }
+  if (a.id === 'dlq' && b.id === 'db') {
+    const sx = a.x;
+    const sy = a.y + a.h / 2;
+    const ex = b.x + b.w / 2;
+    return { x: (sx + ex) / 2, y: sy };
+  }
+  if (b.id === 'dlq') {
+    const isFraud = a.id === 'fraud';
+    const sy = a.y + a.h - 12;
+    const channelX = isFraud ? a.x - 42 : a.x - 24;
+    const ey = isFraud ? b.y + b.h - 14 : b.y + 18;
+    return { x: channelX, y: (sy + ey) / 2 };
+  }
+  const sx = a.x + a.w;
+  const sy = a.y + a.h / 2;
+  const ex = b.x;
+  const ey = b.y + b.h / 2;
+  return { x: (sx + ex - 4) / 2, y: (sy + ey) / 2 };
+}
+
 export function edgePath(mode: DemoMode, fromId: string, toId: string): string {
   const nodes = TOPOLOGIES[mode].nodes;
   const a = nodes.find((n) => n.id === fromId);

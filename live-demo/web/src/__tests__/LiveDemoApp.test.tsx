@@ -381,4 +381,54 @@ describe('LiveDemoApp', () => {
     });
     expect(MockEventSource.instances.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('supports Step mode manual stepping, step pill scrubbing, and Reset clearing trace steps', async () => {
+    const user = userEvent.setup();
+    render(<LiveDemoApp />);
+
+    await waitFor(() => expect(screen.getByText('$299.98')).toBeInTheDocument());
+
+    const es = MockEventSource.instances[0];
+    expect(es).toBeDefined();
+
+    // Switch to manual Step mode
+    await user.click(screen.getByRole('button', { name: 'Step' }));
+    expect(screen.getByRole('button', { name: 'Step' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Emit 3 causal flow hops (including failure -> remediation pair)
+    act(() => {
+      es?.emitMessage({ type: 'flow', from: 'api', to: 'db', label: 'Order + Outbox TX', color: 'ok' });
+      es?.emitMessage({ type: 'flow', from: 'fraud', to: 'worker', label: 'Crash pre-commit!', color: 'crash' });
+      es?.emitMessage({ type: 'flow', from: 'fraud', to: 'worker', label: '0 double-charge', color: 'ok' });
+    });
+
+    // In Step mode, hops wait for Next ->
+    expect(screen.getByText(/Step mode ready/i)).toBeInTheDocument();
+
+    // Advance Step 1
+    await user.click(screen.getByRole('button', { name: 'Next →' }));
+    expect(screen.getByTestId('step-explainer-readout')).toHaveTextContent('Step 1 · Order API → Postgres');
+    expect(document.querySelector('#edge-api-db')).toHaveAttribute('data-spotlight', 'active');
+
+    // Advance Step 2 (Crash)
+    await user.click(screen.getByRole('button', { name: 'Next →' }));
+    expect(screen.getByTestId('step-explainer-readout')).toHaveTextContent('Step 2 · Fraud & Risk → Payment + Stripe');
+    expect(screen.getByTestId('step-remediation-readout')).toHaveTextContent('Next / Remediation:');
+
+    // Advance Step 3 (Remediation)
+    await user.click(screen.getByRole('button', { name: 'Next →' }));
+    expect(screen.getByTestId('step-explainer-readout')).toHaveTextContent('Step 3 · Fraud & Risk → Payment + Stripe');
+    expect(screen.getByTestId('step-remediation-readout')).toHaveTextContent('Remediated:');
+
+    // Click Step 1 pill to scrub back and spotlight Step 1
+    await user.click(screen.getByRole('button', { name: /Step 1: Order API to Postgres/i }));
+    expect(screen.getByTestId('step-explainer-readout')).toHaveTextContent('Step 1 · Order API → Postgres');
+    expect(document.querySelector('#edge-api-db')).toHaveAttribute('data-spotlight', 'active');
+    expect(document.querySelector('#edge-fraud-worker')).toHaveAttribute('data-spotlight', 'dimmed');
+
+    // Reset clears trace steps and spotlight
+    await user.click(screen.getByRole('button', { name: 'Reset demo' }));
+    expect(screen.queryByTestId('step-explainer-readout')).not.toBeInTheDocument();
+    expect(document.querySelector('#edge-api-db')).toHaveAttribute('data-spotlight', 'idle');
+  });
 });

@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CrashCodePanel } from '@/components/CrashCodePanel';
+import { StepTraceBar, type PlaybackMode } from '@/components/StepTraceBar';
 import { SystemDiagram, type SystemDiagramHandle } from '@/components/SystemDiagram';
 import { MODE_TABS } from '@/components/topologies';
+import { isCrashStep, isRemediationStep } from '@/lib/step-explainer';
 import {
   DEFAULT_DEMO_STATE,
   crashNodeForPoint,
@@ -16,6 +18,7 @@ import {
   type NodeFlashStatus,
   type SseConnectionState,
   type SseEvent,
+  type TraceStep,
 } from '@/types/demo';
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
@@ -47,16 +50,32 @@ export function LiveDemoApp(): JSX.Element {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [expandedCrashNode, setExpandedCrashNode] = useState<CrashNodeId | null>(null);
 
+  const [playbackMode, setPlaybackMode] = useState<PlaybackMode>('auto');
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const [traceSteps, setTraceSteps] = useState<TraceStep[]>([]);
+  const [activeStepIndex, setActiveStepIndex] = useState<number | null>(null);
+  const [queuedCount, setQueuedCount] = useState<number>(0);
+
   const stateRef = useRef<DemoState>(state);
   stateRef.current = state;
+  const playbackModeRef = useRef<PlaybackMode>(playbackMode);
+  playbackModeRef.current = playbackMode;
+  const isPausedRef = useRef<boolean>(isPaused);
+  isPausedRef.current = isPaused;
+  const traceStepsRef = useRef<TraceStep[]>(traceSteps);
+  traceStepsRef.current = traceSteps;
+  const activeStepIndexRef = useRef<number | null>(activeStepIndex);
+  activeStepIndexRef.current = activeStepIndex;
+
   const diagramRef = useRef<SystemDiagramHandle | null>(null);
   const flashTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  // 2-second sequential playback queue for demo-only step-by-step visualization
+  // Sequential playback queue for step-by-step causal trace visualization
   const playbackQueueRef = useRef<PlaybackStep[]>([]);
   const activeStepRef = useRef<PlaybackStep | null>(null);
   const arriveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const nextTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrubReplayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const armedSet = useMemo(() => new Set<CrashPoint>(state.armedCrashes), [state.armedCrashes]);
   const isBusy = submitting || Boolean(state.inFlight) || isPlaying;
@@ -81,21 +100,6 @@ export function LiveDemoApp(): JSX.Element {
     flashTimersRef.current.set(id, timer);
   }, []);
 
-  const clearPlaybackQueue = useCallback((): void => {
-    if (arriveTimerRef.current) {
-      clearTimeout(arriveTimerRef.current);
-      arriveTimerRef.current = null;
-    }
-    if (nextTimerRef.current) {
-      clearTimeout(nextTimerRef.current);
-      nextTimerRef.current = null;
-    }
-    playbackQueueRef.current = [];
-    activeStepRef.current = null;
-    setIsPlaying(false);
-    diagramRef.current?.clearFlows();
-  }, []);
-
   const applyNodeEvent = useCallback(
     (ev: Extract<SseEvent, { type: 'node' }>): void => {
       triggerNodeFlash(ev.id, ev.status);
@@ -115,9 +119,67 @@ export function LiveDemoApp(): JSX.Element {
     }
   }, []);
 
+  const flushActiveStepEvents = useCallback((): void => {
+    if (arriveTimerRef.current) {
+      clearTimeout(arriveTimerRef.current);
+      arriveTimerRef.current = null;
+    }
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
+    }
+    if (scrubReplayTimerRef.current) {
+      clearTimeout(scrubReplayTimerRef.current);
+      scrubReplayTimerRef.current = null;
+    }
+    const current = activeStepRef.current;
+    activeStepRef.current = null;
+    if (current) {
+      for (const n of current.nodes) {
+        applyNodeEvent(n);
+      }
+      for (const s of current.states) {
+        applyStateEvent(s);
+      }
+      current.nodes = [];
+      current.states = [];
+    }
+  }, [applyNodeEvent, applyStateEvent]);
+
+  const clearTrace = useCallback((): void => {
+    traceStepsRef.current = [];
+    activeStepIndexRef.current = null;
+    setTraceSteps([]);
+    setActiveStepIndex(null);
+  }, []);
+
+  const clearPlaybackQueue = useCallback((): void => {
+    if (arriveTimerRef.current) {
+      clearTimeout(arriveTimerRef.current);
+      arriveTimerRef.current = null;
+    }
+    if (nextTimerRef.current) {
+      clearTimeout(nextTimerRef.current);
+      nextTimerRef.current = null;
+    }
+    if (scrubReplayTimerRef.current) {
+      clearTimeout(scrubReplayTimerRef.current);
+      scrubReplayTimerRef.current = null;
+    }
+    playbackQueueRef.current = [];
+    activeStepRef.current = null;
+    isPausedRef.current = false;
+    setQueuedCount(0);
+    setIsPaused(false);
+    setIsPlaying(false);
+    clearTrace();
+    diagramRef.current?.clearFlows();
+  }, [clearTrace]);
+
   const runNextPlaybackStep = useCallback((): void => {
     if (activeStepRef.current) return;
     const step = playbackQueueRef.current.shift();
+    setQueuedCount(playbackQueueRef.current.length);
     if (!step) {
       setIsPlaying(false);
       return;
@@ -127,6 +189,22 @@ export function LiveDemoApp(): JSX.Element {
     setIsPlaying(true);
 
     const { from, to, label, color } = step.flow;
+    const nextIdx = traceStepsRef.current.length;
+    const recorded: TraceStep = {
+      index: nextIdx + 1,
+      from,
+      to,
+      label,
+      color,
+      isCrash: isCrashStep({ from, to, label, color }),
+      isRemediation: isRemediationStep({ from, to, label, color }),
+    };
+    const nextTrace = [...traceStepsRef.current, recorded];
+    traceStepsRef.current = nextTrace;
+    activeStepIndexRef.current = nextIdx;
+    setTraceSteps(nextTrace);
+    setActiveStepIndex(nextIdx);
+
     diagramRef.current?.emitFlow(from, to, label, color, FLOW_DURATION_MS);
     setStatusMessage(label ? `${from} → ${to} · ${label}` : `${from} → ${to}`);
 
@@ -156,9 +234,144 @@ export function LiveDemoApp(): JSX.Element {
           applyStateEvent(s);
         }
       }
-      runNextPlaybackStep();
+      if (playbackModeRef.current === 'auto' && !isPausedRef.current) {
+        runNextPlaybackStep();
+      } else {
+        setIsPlaying(false);
+      }
     }, STEP_INTERVAL_MS);
   }, [applyNodeEvent, applyStateEvent]);
+
+  const advanceRecordedReplay = useCallback((): void => {
+    if (isPausedRef.current || playbackModeRef.current !== 'auto') {
+      setIsPlaying(false);
+      return;
+    }
+    const curIdx = activeStepIndexRef.current;
+    const steps = traceStepsRef.current;
+    if (curIdx !== null && curIdx < steps.length - 1) {
+      const nextIdx = curIdx + 1;
+      const step = steps[nextIdx];
+      if (!step) {
+        setIsPlaying(false);
+        return;
+      }
+      activeStepIndexRef.current = nextIdx;
+      setActiveStepIndex(nextIdx);
+      setIsPlaying(true);
+      diagramRef.current?.emitFlow(step.from, step.to, step.label, step.color, FLOW_DURATION_MS);
+      setStatusMessage(step.label ? `${step.from} → ${step.to} · ${step.label}` : `${step.from} → ${step.to}`);
+
+      scrubReplayTimerRef.current = setTimeout(() => {
+        scrubReplayTimerRef.current = null;
+        advanceRecordedReplay();
+      }, STEP_INTERVAL_MS);
+      return;
+    }
+
+    if (playbackQueueRef.current.length > 0) {
+      runNextPlaybackStep();
+    } else {
+      setIsPlaying(false);
+    }
+  }, [runNextPlaybackStep]);
+
+  const handleSelectStep = useCallback(
+    (index: number): void => {
+      const steps = traceStepsRef.current;
+      if (index < 0 || index >= steps.length) return;
+      const step = steps[index];
+      if (!step) return;
+
+      isPausedRef.current = true;
+      setIsPaused(true);
+      flushActiveStepEvents();
+      setIsPlaying(false);
+      diagramRef.current?.clearFlows();
+
+      activeStepIndexRef.current = index;
+      setActiveStepIndex(index);
+      setStatusMessage(step.label ? `${step.from} → ${step.to} · ${step.label}` : `${step.from} → ${step.to}`);
+    },
+    [flushActiveStepEvents],
+  );
+
+  const handlePrevStep = useCallback((): void => {
+    const cur = activeStepIndexRef.current;
+    if (cur === null || cur <= 0) return;
+    handleSelectStep(cur - 1);
+  }, [handleSelectStep]);
+
+  const handleNextStep = useCallback((): void => {
+    const cur = activeStepIndexRef.current;
+    const steps = traceStepsRef.current;
+
+    if (cur !== null && cur < steps.length - 1) {
+      const nextIdx = cur + 1;
+      const step = steps[nextIdx];
+      if (!step) return;
+      flushActiveStepEvents();
+      setIsPlaying(false);
+      diagramRef.current?.clearFlows();
+      activeStepIndexRef.current = nextIdx;
+      setActiveStepIndex(nextIdx);
+      diagramRef.current?.emitFlow(step.from, step.to, step.label, step.color, FLOW_DURATION_MS);
+      setStatusMessage(step.label ? `${step.from} → ${step.to} · ${step.label}` : `${step.from} → ${step.to}`);
+      return;
+    }
+
+    if (playbackQueueRef.current.length > 0) {
+      flushActiveStepEvents();
+      diagramRef.current?.clearFlows();
+      runNextPlaybackStep();
+    }
+  }, [flushActiveStepEvents, runNextPlaybackStep]);
+
+  const handleChangePlaybackMode = useCallback(
+    (nextMode: PlaybackMode): void => {
+      playbackModeRef.current = nextMode;
+      setPlaybackMode(nextMode);
+      if (nextMode === 'step') {
+        isPausedRef.current = true;
+        setIsPaused(true);
+        flushActiveStepEvents();
+        setIsPlaying(false);
+      } else {
+        isPausedRef.current = false;
+        setIsPaused(false);
+        const cur = activeStepIndexRef.current;
+        if (cur !== null && cur < traceStepsRef.current.length - 1) {
+          advanceRecordedReplay();
+        } else if (playbackQueueRef.current.length > 0 && !activeStepRef.current) {
+          runNextPlaybackStep();
+        }
+      }
+    },
+    [advanceRecordedReplay, flushActiveStepEvents, runNextPlaybackStep],
+  );
+
+  const handleTogglePause = useCallback((): void => {
+    const currentlyPaused = isPausedRef.current || playbackModeRef.current === 'step' || !isPlaying;
+    if (currentlyPaused) {
+      if (playbackModeRef.current === 'step') {
+        playbackModeRef.current = 'auto';
+        setPlaybackMode('auto');
+      }
+      isPausedRef.current = false;
+      setIsPaused(false);
+      const cur = activeStepIndexRef.current;
+      if (cur !== null && cur < traceStepsRef.current.length - 1) {
+        advanceRecordedReplay();
+      } else if (playbackQueueRef.current.length > 0 && !activeStepRef.current) {
+        runNextPlaybackStep();
+      }
+    } else {
+      isPausedRef.current = true;
+      setIsPaused(true);
+      flushActiveStepEvents();
+      setIsPlaying(false);
+    }
+  }, [advanceRecordedReplay, flushActiveStepEvents, isPlaying, runNextPlaybackStep]);
 
   const handleSsePayload = useCallback(
     (raw: string): void => {
@@ -172,7 +385,10 @@ export function LiveDemoApp(): JSX.Element {
 
       if (parsed.type === 'flow') {
         playbackQueueRef.current.push({ flow: parsed, nodes: [], states: [] });
-        runNextPlaybackStep();
+        setQueuedCount(playbackQueueRef.current.length);
+        if (playbackModeRef.current === 'auto' && !isPausedRef.current) {
+          runNextPlaybackStep();
+        }
         return;
       }
 
@@ -367,6 +583,11 @@ export function LiveDemoApp(): JSX.Element {
 
   const handleSendTransaction = async (): Promise<void> => {
     if (isBusy) return;
+    clearPlaybackQueue();
+    if (playbackModeRef.current === 'step') {
+      isPausedRef.current = true;
+      setIsPaused(true);
+    }
     setSubmitting(true);
     setStatusMessage('Sending...');
     try {
@@ -380,6 +601,11 @@ export function LiveDemoApp(): JSX.Element {
 
   const handleReplayDlq = async (): Promise<void> => {
     if (isBusy || state.metrics.dlq === 0) return;
+    clearPlaybackQueue();
+    if (playbackModeRef.current === 'step') {
+      isPausedRef.current = true;
+      setIsPaused(true);
+    }
     setSubmitting(true);
     setStatusMessage('Replaying DLQ');
     try {
@@ -499,9 +725,27 @@ export function LiveDemoApp(): JSX.Element {
         expandedCrashNode={expandedCrashNode}
         flashes={flashes}
         offsetCount={state.metrics.orders}
+        traceSteps={traceSteps}
+        activeStepIndex={activeStepIndex}
         disabled={isBusy}
         onSelectCrashNode={handleSelectCrashNode}
         onToggleRedis={handleToggleRedis}
+      />
+
+      {/* Interactive Step Scrubber & Why This Order Bar */}
+      <StepTraceBar
+        mode={state.mode}
+        playbackMode={playbackMode}
+        isPaused={isPaused}
+        isPlaying={isPlaying}
+        hasQueuedSteps={queuedCount > 0}
+        steps={traceSteps}
+        activeStepIndex={activeStepIndex}
+        onChangePlaybackMode={handleChangePlaybackMode}
+        onTogglePause={handleTogglePause}
+        onPrevStep={handlePrevStep}
+        onNextStep={handleNextStep}
+        onSelectStep={handleSelectStep}
       />
 
       {/* Expandable Node Code & Per-Line Crash Breakpoint Inspector */}

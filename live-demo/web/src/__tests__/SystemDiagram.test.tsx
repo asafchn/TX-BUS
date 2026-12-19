@@ -1,9 +1,10 @@
 import { createRef } from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SystemDiagram, type SystemDiagramHandle } from '@/components/SystemDiagram';
+import type { TraceStep } from '@/types/demo';
 
-describe('SystemDiagram packet animation & mode-switch cleanup', () => {
+describe('SystemDiagram packet animation, stage columns & spotlight trace', () => {
   let rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = [];
   let nextRafId = 1;
   let nowMs = 1000;
@@ -38,7 +39,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
     vi.unstubAllGlobals();
   });
 
-  it('animates packet along edge and resets edge-active cleanly on completion and mode switch', () => {
+  it('renders 4 blueprint stage columns, animates packet along edge, and resets cleanly on mode switch', () => {
     const ref = createRef<SystemDiagramHandle>();
     const { container, rerender } = render(
       <SystemDiagram
@@ -54,7 +55,12 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
     );
 
     const svg = container.querySelector('svg');
-    expect(svg).toHaveAttribute('viewBox', '0 0 1280 520');
+    expect(svg).toHaveAttribute('viewBox', '0 -28 1280 548');
+    expect(screen.getByText('1. INGRESS & SECURITY')).toBeInTheDocument();
+    expect(screen.getByText('2. ATOMIC OUTBOX')).toBeInTheDocument();
+    expect(screen.getByText('3. BROKER ROUTING')).toBeInTheDocument();
+    expect(screen.getByText('4. CONSUMERS & RECOVERY')).toBeInTheDocument();
+
     expect(container.querySelector('#node-security')).not.toBeNull();
     expect(container.querySelector('#node-fraud')).not.toBeNull();
 
@@ -107,5 +113,43 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
     const kafkaEdge = container.querySelector('#edge-client-security') as SVGPathElement | null;
     expect(kafkaEdge?.classList.contains('edge-active')).toBe(false);
     expect(rafQueue).toHaveLength(0);
+  });
+
+  it('spotlights the active edge, dims unrelated edges, and renders numbered badges + active label pill', () => {
+    const traceSteps: TraceStep[] = [
+      { index: 1, from: 'client', to: 'security', label: 'HMAC + Key', color: 'primary', isCrash: false },
+      { index: 2, from: 'security', to: 'api', label: 'Verified', color: 'ok', isCrash: false },
+      { index: 3, from: 'api', to: 'db', label: 'Crash pre-commit!', color: 'crash', isCrash: true },
+    ];
+
+    const { container } = render(
+      <SystemDiagram
+        mode="optimal"
+        redisEnabled={true}
+        armedCrashes={new Set()}
+        flashes={{}}
+        offsetCount={1}
+        traceSteps={traceSteps}
+        activeStepIndex={2}
+        onSelectCrashNode={() => {}}
+        onToggleRedis={() => {}}
+      />,
+    );
+
+    const activeEdge = container.querySelector('#edge-api-db') as SVGPathElement | null;
+    const dimmedEdge = container.querySelector('#edge-db-relay') as SVGPathElement | null;
+    expect(activeEdge).toHaveAttribute('data-spotlight', 'active');
+    expect(activeEdge).toHaveAttribute('stroke', 'var(--error)');
+    expect(activeEdge).toHaveAttribute('stroke-width', '2.6');
+    expect(activeEdge).toHaveAttribute('stroke-opacity', '1');
+
+    expect(dimmedEdge).toHaveAttribute('data-spotlight', 'dimmed');
+    expect(dimmedEdge).toHaveAttribute('stroke-opacity', '0.18');
+
+    expect(screen.getByTestId('trace-badge-1')).toHaveTextContent('1');
+    expect(screen.getByTestId('trace-badge-2')).toHaveTextContent('2');
+    expect(screen.getByTestId('trace-badge-3')).toHaveTextContent('3!');
+    expect(screen.getByTestId('trace-badge-3')).toHaveAttribute('data-active', 'true');
+    expect(screen.getByTestId('active-step-pill')).toHaveTextContent('Crash pre-commit!');
   });
 });
