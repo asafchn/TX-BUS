@@ -1,12 +1,17 @@
 import {
   CreateTopicCommand,
   ListSubscriptionsByTopicCommand,
+  PublishCommand,
   SNSClient,
   SubscribeCommand,
 } from '@aws-sdk/client-sns';
 import {
+  ChangeMessageVisibilityCommand,
   CreateQueueCommand,
+  DeleteMessageCommand,
   GetQueueAttributesCommand,
+  ReceiveMessageCommand,
+  SendMessageCommand,
   SQSClient,
 } from '@aws-sdk/client-sqs';
 import {
@@ -479,8 +484,15 @@ export async function connectLiveInfra(
     logger,
   );
 
-  const sqsTransport = fromAwsSqsClient(sqsClient);
-  const snsTransport = fromAwsSnsClient(snsClient);
+  const sqsTransport = fromAwsSqsClient(sqsClient, {
+    SendMessageCommand,
+    ReceiveMessageCommand,
+    DeleteMessageCommand,
+    ChangeMessageVisibilityCommand,
+  });
+  const snsTransport = fromAwsSnsClient(snsClient, {
+    PublishCommand,
+  });
 
   // 5. RabbitMQ
   const rmqConnection = await retry(

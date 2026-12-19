@@ -22,6 +22,7 @@ export {
   type SqsReceiveMessagesRequest,
   type SqsSendMessageRequest,
   type SqsSendMessageResult,
+  type SqsSystemAttributeName,
   type SqsTransport,
 } from './sqs-types.js';
 export {

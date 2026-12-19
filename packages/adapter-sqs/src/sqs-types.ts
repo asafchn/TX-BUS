@@ -17,12 +17,24 @@ export interface SqsSendMessageResult {
   MessageId?: string;
 }
 
+export type SqsSystemAttributeName =
+  | 'All'
+  | 'SenderId'
+  | 'SentTimestamp'
+  | 'ApproximateReceiveCount'
+  | 'ApproximateFirstReceiveTimestamp'
+  | 'SequenceNumber'
+  | 'MessageDeduplicationId'
+  | 'MessageGroupId'
+  | 'AWSTraceHeader'
+  | 'DeadLetterQueueSourceArn';
+
 export interface SqsReceiveMessagesRequest {
   QueueUrl: string;
   MaxNumberOfMessages?: number;
   WaitTimeSeconds?: number;
   VisibilityTimeout?: number;
-  MessageSystemAttributeNames?: string[];
+  MessageSystemAttributeNames?: SqsSystemAttributeName[];
   MessageAttributeNames?: string[];
   signal?: AbortSignal;
 }
@@ -68,18 +80,12 @@ export interface AwsSqsClientLike {
 export type SqsReceiveCommandInput = Omit<SqsReceiveMessagesRequest, 'signal'>;
 
 export interface AwsSqsCommandConstructors {
-  SendMessageCommand: new (
-    input: SqsSendMessageRequest,
-  ) => AwsSdkCommandLike<SqsSendMessageRequest>;
-  ReceiveMessageCommand: new (
-    input: SqsReceiveCommandInput,
-  ) => AwsSdkCommandLike<SqsReceiveCommandInput>;
-  DeleteMessageCommand: new (
-    input: SqsDeleteMessageRequest,
-  ) => AwsSdkCommandLike<SqsDeleteMessageRequest>;
+  SendMessageCommand: new (input: SqsSendMessageRequest) => AwsSdkCommandLike;
+  ReceiveMessageCommand: new (input: SqsReceiveCommandInput) => AwsSdkCommandLike;
+  DeleteMessageCommand: new (input: SqsDeleteMessageRequest) => AwsSdkCommandLike;
   ChangeMessageVisibilityCommand: new (
     input: SqsChangeMessageVisibilityRequest,
-  ) => AwsSdkCommandLike<SqsChangeMessageVisibilityRequest>;
+  ) => AwsSdkCommandLike;
 }
 
 function createStructuralSqsCommands(): AwsSqsCommandConstructors {
@@ -120,6 +126,7 @@ export function fromAwsSqsClient(
   commands?: AwsSqsCommandConstructors,
 ): SqsTransport {
   let cachedCommands: AwsSqsCommandConstructors | undefined = commands;
+  let usedStructuralFallback = false;
   let loadPromise: Promise<AwsSqsCommandConstructors> | null = null;
 
   const getCommands = async (): Promise<AwsSqsCommandConstructors> => {
@@ -146,8 +153,9 @@ export function fromAwsSqsClient(
             return cachedCommands;
           }
         } catch {
-          // Optional peer dependency not installed; fall back to structural commands for mocks.
+          // Optional peer dependency not resolvable from @txbus/adapter-sqs; fall back to structural commands for mocks.
         }
+        usedStructuralFallback = true;
         cachedCommands = createStructuralSqsCommands();
         return cachedCommands;
       })();
@@ -155,10 +163,31 @@ export function fromAwsSqsClient(
     return loadPromise;
   };
 
+  const sendWithHint = async (
+    command: AwsSdkCommandLike,
+    options?: { abortSignal?: AbortSignal },
+  ): Promise<unknown> => {
+    try {
+      return options ? await sqsClient.send(command, options) : await sqsClient.send(command);
+    } catch (err) {
+      if (
+        usedStructuralFallback &&
+        err instanceof Error &&
+        err.message.includes('resolveMiddleware')
+      ) {
+        throw new Error(
+          'fromAwsSqsClient() could not dynamically resolve "@aws-sdk/client-sqs" from @txbus/adapter-sqs and fell back to mock commands. Pass explicit command constructors: fromAwsSqsClient(sqsClient, { SendMessageCommand, ReceiveMessageCommand, DeleteMessageCommand, ChangeMessageVisibilityCommand }).',
+          { cause: err },
+        );
+      }
+      throw err;
+    }
+  };
+
   return {
     async sendMessage(req: SqsSendMessageRequest): Promise<SqsSendMessageResult> {
       const cmds = await getCommands();
-      const output = (await sqsClient.send(new cmds.SendMessageCommand(req))) as
+      const output = (await sendWithHint(new cmds.SendMessageCommand(req))) as
         | SqsSendMessageResult
         | undefined;
       return { MessageId: output?.MessageId };
@@ -169,19 +198,19 @@ export function fromAwsSqsClient(
       const { signal, ...cmdInput } = req;
       const command = new cmds.ReceiveMessageCommand(cmdInput);
       const output = (signal
-        ? await sqsClient.send(command, { abortSignal: signal })
-        : await sqsClient.send(command)) as { Messages?: SqsRawMessage[] } | undefined;
+        ? await sendWithHint(command, { abortSignal: signal })
+        : await sendWithHint(command)) as { Messages?: SqsRawMessage[] } | undefined;
       return output?.Messages ?? [];
     },
 
     async deleteMessage(req: SqsDeleteMessageRequest): Promise<void> {
       const cmds = await getCommands();
-      await sqsClient.send(new cmds.DeleteMessageCommand(req));
+      await sendWithHint(new cmds.DeleteMessageCommand(req));
     },
 
     async changeMessageVisibility(req: SqsChangeMessageVisibilityRequest): Promise<void> {
       const cmds = await getCommands();
-      await sqsClient.send(new cmds.ChangeMessageVisibilityCommand(req));
+      await sendWithHint(new cmds.ChangeMessageVisibilityCommand(req));
     },
   };
 }
@@ -211,7 +240,7 @@ export interface AwsSnsClientLike {
 }
 
 export interface AwsSnsCommandConstructors {
-  PublishCommand: new (input: SnsPublishRequest) => AwsSdkCommandLike<SnsPublishRequest>;
+  PublishCommand: new (input: SnsPublishRequest) => AwsSdkCommandLike;
 }
 
 /**
@@ -223,6 +252,7 @@ export function fromAwsSnsClient(
   commands?: AwsSnsCommandConstructors,
 ): SnsTransport {
   let cachedCommands: AwsSnsCommandConstructors | undefined = commands;
+  let usedStructuralFallback = false;
   let loadPromise: Promise<AwsSnsCommandConstructors> | null = null;
 
   const getCommands = async (): Promise<AwsSnsCommandConstructors> => {
@@ -239,8 +269,9 @@ export function fromAwsSnsClient(
             return cachedCommands;
           }
         } catch {
-          // Optional peer dependency not installed; fall back to structural command for mocks.
+          // Optional peer dependency not resolvable from @txbus/adapter-sqs; fall back to structural command for mocks.
         }
+        usedStructuralFallback = true;
         cachedCommands = {
           PublishCommand: class PublishCommand {
             readonly input: SnsPublishRequest;
@@ -258,10 +289,24 @@ export function fromAwsSnsClient(
   return {
     async publish(req: SnsPublishRequest): Promise<SnsPublishResult> {
       const cmds = await getCommands();
-      const output = (await snsClient.send(new cmds.PublishCommand(req))) as
-        | SnsPublishResult
-        | undefined;
-      return { MessageId: output?.MessageId };
+      try {
+        const output = (await snsClient.send(new cmds.PublishCommand(req))) as
+          | SnsPublishResult
+          | undefined;
+        return { MessageId: output?.MessageId };
+      } catch (err) {
+        if (
+          usedStructuralFallback &&
+          err instanceof Error &&
+          err.message.includes('resolveMiddleware')
+        ) {
+          throw new Error(
+            'fromAwsSnsClient() could not dynamically resolve "@aws-sdk/client-sns" from @txbus/adapter-sqs and fell back to mock commands. Pass explicit command constructors: fromAwsSnsClient(snsClient, { PublishCommand }).',
+            { cause: err },
+          );
+        }
+        throw err;
+      }
     },
   };
 }
