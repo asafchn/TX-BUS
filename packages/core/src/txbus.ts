@@ -32,10 +32,10 @@ export type BrokerKeyOf<TBrokers extends Record<string, MessageBrokerAdapter>> =
 >;
 
 export interface TxBusConfig<
-  TTx,
-  TBrokers extends Record<string, MessageBrokerAdapter>,
+  TTx = unknown,
+  TBrokers extends Record<string, MessageBrokerAdapter> = Record<string, MessageBrokerAdapter>,
 > {
-  outbox: OutboxStoreAdapter<TTx>;
+  outbox?: OutboxStoreAdapter<TTx>;
   brokers: TBrokers;
   routes?: Record<string, BrokerKeyOf<TBrokers>>;
   defaultBroker?: BrokerKeyOf<TBrokers>;
@@ -56,11 +56,11 @@ export interface CreateDlqWorkerOptions<
 }
 
 export interface TxBus<
-  TTx,
-  TBrokers extends Record<string, MessageBrokerAdapter>,
+  TTx = unknown,
+  TBrokers extends Record<string, MessageBrokerAdapter> = Record<string, MessageBrokerAdapter>,
 > {
   readonly brokers: TBrokers;
-  readonly outbox: OutboxStoreAdapter<TTx>;
+  readonly outbox?: OutboxStoreAdapter<TTx>;
   readonly idempotency?: IdempotencyStore;
   readonly deadLetters?: DeadLetterStore<TTx>;
   buildOutboxMessage<TPayload = unknown>(event: NewOutboxEvent<TPayload>): OutboxMessage<TPayload>;
@@ -94,14 +94,24 @@ export interface TxBus<
  * workers, and dead-letter remediation.
  */
 export function createTxBus<
-  TTx,
-  TBrokers extends Record<string, MessageBrokerAdapter>,
+  TTx = unknown,
+  TBrokers extends Record<string, MessageBrokerAdapter> = Record<string, MessageBrokerAdapter>,
 >(config: TxBusConfig<TTx, TBrokers>): TxBus<TTx, TBrokers> {
   const logger = config.logger ?? noopLogger;
   const resolver = new RouteResolver<BrokerKeyOf<TBrokers>>({
     routes: config.routes ?? {},
     defaultBroker: config.defaultBroker,
   });
+
+  const requireOutbox = (action: string): OutboxStoreAdapter<TTx> => {
+    if (!config.outbox) {
+      throw new TxBusError(
+        `Cannot ${action} without an OutboxStoreAdapter configured on TxBus`,
+        'MISSING_OUTBOX_STORE',
+      );
+    }
+    return config.outbox;
+  };
 
   const activeSubscriptions = new Set<SubscriptionHandle>();
 
@@ -184,9 +194,10 @@ export function createTxBus<
     tx: TTx,
     event: NewOutboxEvent<TPayload>,
   ): Promise<OutboxMessage<TPayload>> => {
+    const outbox = requireOutbox('enqueueInTx');
     validateOutgoingEvent(event);
     const msg = buildOutboxMessage(event);
-    await config.outbox.insertInTx(tx, msg);
+    await outbox.insertInTx(tx, msg);
     return msg;
   };
 
@@ -198,17 +209,18 @@ export function createTxBus<
       return [];
     }
 
+    const outbox = requireOutbox('enqueueBatchInTx');
     const messages: OutboxMessage<TPayload>[] = [];
     for (const event of events) {
       validateOutgoingEvent(event);
       messages.push(buildOutboxMessage(event));
     }
 
-    if (config.outbox.insertBatchInTx) {
-      await config.outbox.insertBatchInTx(tx, messages);
+    if (outbox.insertBatchInTx) {
+      await outbox.insertBatchInTx(tx, messages);
     } else {
       for (const msg of messages) {
-        await config.outbox.insertInTx(tx, msg);
+        await outbox.insertInTx(tx, msg);
       }
     }
 
@@ -216,12 +228,13 @@ export function createTxBus<
   };
 
   const createRelay = (opts?: Partial<OutboxRelayOptions>): OutboxRelay => {
+    const outbox = opts?.outbox ?? requireOutbox('createRelay');
     return new OutboxRelay({
       deadLetters: config.deadLetters,
       logger,
       ...config.relayDefaults,
       ...opts,
-      outbox: opts?.outbox ?? config.outbox,
+      outbox,
       resolveBroker: opts?.resolveBroker ?? resolveBroker,
     });
   };
@@ -354,10 +367,11 @@ export function createTxBus<
         'MISSING_DEAD_LETTER_STORE',
       );
     }
+    const outbox = requireOutbox('createReplayController');
     return new ReplayController<TTx>({
       runInTx,
       deadLetters: config.deadLetters,
-      outbox: config.outbox,
+      outbox,
       logger,
     });
   };

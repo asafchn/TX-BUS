@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   consoleLogger,
+  createTxBus,
   formatErrorMessage,
   matchesRoutePattern,
   RouteResolver,
   RoutingError,
+  TxBusError,
+  type MessageBrokerAdapter,
 } from '../src/index.js';
 
 describe('matchesRoutePattern', () => {
@@ -116,5 +119,43 @@ describe('formatErrorMessage & consoleLogger safety', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+});
+
+describe('consumer-only createTxBus (optional outbox)', () => {
+  it('supports subscribe() without an outbox and throws MISSING_OUTBOX_STORE on publish/relay calls', async () => {
+    const subscribedTopics: string[] = [];
+    const stubBroker: MessageBrokerAdapter = {
+      name: 'stub',
+      capabilities: {
+        nativeRetries: false,
+        nativeDlq: false,
+        priorityQueues: false,
+        orderedPartitions: false,
+        visibilityExtension: false,
+        delayedDelivery: false,
+        replayable: false,
+      },
+      async publish() {},
+      async subscribe(topic) {
+        subscribedTopics.push(topic);
+        return { async stop() {} };
+      },
+    };
+
+    const bus = createTxBus({
+      brokers: { notify: stubBroker },
+      routes: { 'notify.#': 'notify' },
+    });
+
+    const handle = await bus.subscribe('notify.vip', async () => {});
+    expect(subscribedTopics).toEqual(['notify.vip']);
+    await handle.stop();
+
+    await expect(
+      bus.enqueueInTx({}, { destination: 'notify.vip', payload: { ok: true } }),
+    ).rejects.toThrowError(TxBusError);
+    expect(() => bus.createRelay()).toThrowError(TxBusError);
+    await bus.close();
   });
 });

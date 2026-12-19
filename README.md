@@ -47,39 +47,54 @@ flowchart LR
 | In-Memory E2E Demo | [`examples/ecommerce-money-flow`](examples/ecommerce-money-flow/src/index.ts) | Zero-infra runnable hybrid checkout -> Stripe charge -> shipping -> notification -> crash & DLQ replay walkthrough |
 | Live Docker Demo | [`live-demo/`](live-demo/README.md) | Interactive UI + real Postgres, Redis, Redpanda (Kafka), LocalStack (SNS+SQS), and RabbitMQ with live crash injection |
 
-## Quick-Start: Infrastructure-Agnostic Routing with `createTxBus`
+## Quick-Start: Microservices with `createTxBus` (DB-, Broker-, and CDC-Agnostic)
 
-`createTxBus` is **database-, broker-, and CDC-agnostic**. Plug in any `OutboxStoreAdapter<TTx>`, `IdempotencyStore`, `DeadLetterStore<TTx>`, and **one or more** `MessageBrokerAdapter`s — whether you run PostgreSQL, MySQL, MongoDB, DynamoDB, SQLite, Redis, Kafka, SQS, RabbitMQ, NATS, or a custom store.
+**Each microservice creates its own `createTxBus(...)` instance** with only the store(s) and broker(s) it owns — **never share a `TxBus` instance, process, or database across services**. Services connect strictly over the broker(s) using shared destination names (e.g., `'order.created'`) and TxBus wire headers (`x-txbus-idempotency-key`, `x-txbus-original-occurred-at`, `x-txbus-correlation-id`).
+
+`createTxBus` is **database-, broker-, and CDC-agnostic**: plug in any `OutboxStoreAdapter<TTx>`, `IdempotencyStore`, `DeadLetterStore<TTx>`, and **one or more** `MessageBrokerAdapter`s (PostgreSQL, MySQL, MongoDB, DynamoDB, SQLite, Redis, Kafka, SQS, RabbitMQ, NATS, or custom).
+
+### Service A — `order-service` (own process & DB, publishes events)
+
+```ts
+import { createTxBus } from '@txbus/core';
+
+// Order Service owns its own DB + Outbox and only connects to the broker(s) it publishes to
+const orderBus = createTxBus({
+  outbox: orderDbOutbox,             // Any OutboxStoreAdapter<OrderDbTx> (Postgres, MySQL, Mongo, DynamoDB...)
+  brokers: { stream: kafkaAdapter }, // Single broker or multiple brokers for hybrid routing
+  routes: { 'order.created': 'stream' },
+});
+
+// 1. Atomic domain write + outbox enqueue inside Order Service's own DB transaction
+await orderDb.transaction(async (tx) => {
+  await ordersRepo.insertInTx(tx, { id: orderId, status: 'PENDING_PAYMENT', amountCents: 4999 });
+  await orderBus.enqueueInTx(tx, {
+    destination: 'order.created',
+    partitionKey: orderId,
+    idempotencyKey: `order-created-${orderId}`,
+    payload: { orderId, amountCents: 4999, orderCreatedAt: new Date().toISOString() },
+  });
+});
+
+// 2. Order Service's OutboxRelay polls its own outbox (zero CDC/WAL required) -> publishes to broker
+const relay = orderBus.createRelay({ publishConcurrency: 4 });
+relay.start();
+```
+
+### Service B — `payment-service` (separate repo/container & own DB, consumes + publishes downstream)
 
 ```ts
 import { createTxBus, executeMoneyMovement } from '@txbus/core';
-import type {
-  DeadLetterStore,
-  IdempotencyStore,
-  MessageBrokerAdapter,
-  OutboxStoreAdapter,
-} from '@txbus/core';
 
-// Plug in built-in adapters (@txbus/adapter-postgres, @txbus/adapter-redis,
-// @txbus/adapter-memory, @txbus/adapter-kafka, @txbus/adapter-sqs, @txbus/adapter-rabbitmq)
-// OR your own adapters for MySQL, MongoDB, DynamoDB, SQLite, NATS, etc.
-// See `recipes/custom-adapter-template.ts` and `docs/INTEGRATION_RECIPES.md`.
-declare const outbox: OutboxStoreAdapter<MyDbTx>;
-declare const idempotency: IdempotencyStore; // Primary DB, Redis (optional), DynamoDB, etc.
-declare const deadLetters: DeadLetterStore<MyDbTx>;
-declare const primaryBroker: MessageBrokerAdapter; // Use 1 broker OR mix multiple for hybrid routing
-declare const jobsBroker: MessageBrokerAdapter;
-declare const notifyBroker: MessageBrokerAdapter;
-
-const bus = createTxBus({
-  outbox,
-  idempotency,
-  deadLetters,
-  // Single-broker setup: `{ default: primaryBroker }` — or hybrid multi-broker routing:
+// Payment Service creates its OWN bus, with its OWN DB (can even be a different DB engine!)
+const paymentBus = createTxBus({
+  outbox: paymentDbOutbox,
+  idempotency: paymentIdempotency, // Payment DB, Redis (optional), DynamoDB, etc.
+  deadLetters: paymentDeadLetters,
   brokers: {
-    stream: primaryBroker, // e.g., kafkaBroker(...)
-    jobs: jobsBroker,      // e.g., sqsBroker(...)
-    notify: notifyBroker,  // e.g., rabbitmqBroker(...) or custom adapter
+    stream: kafkaAdapter,          // Reads "order.created" published by order-service
+    jobs: sqsAdapter,              // Publishes "shipping.label" to fulfillment-service
+    notify: rabbitAdapter,         // Publishes "notify.#" to notification-service
   },
   routes: {
     'order.created': 'stream',
@@ -89,25 +104,8 @@ const bus = createTxBus({
   defaultBroker: 'jobs',
 });
 
-// 1. Atomic domain write + outbox enqueue inside your database's native transaction
-//    (Postgres, MySQL, SQLite, MongoDB multi-doc tx, DynamoDB TransactWriteItems, etc.)
-await db.transaction(async (tx) => {
-  await ordersRepo.insertInTx(tx, { id: orderId, status: 'PENDING_PAYMENT', amountCents: 4999 });
-  await bus.enqueueInTx(tx, {
-    destination: 'order.created',
-    partitionKey: orderId,
-    idempotencyKey: `order-created-${orderId}`,
-    payload: { orderId, amountCents: 4999, orderCreatedAt: new Date().toISOString() },
-  });
-});
-
-// 2. Background relay polls outbox with lease-fenced claiming -> publishes -> marks published
-//    (Zero CDC / Debezium / WAL replication slots required — works on any DB!)
-const relay = bus.createRelay({ publishConcurrency: 4 });
-relay.start();
-
 // 3. Idempotent money-moving consumer with local ledger check + >24h reconciliation
-await bus.subscribe('order.created', async (msg) => {
+await paymentBus.subscribe('order.created', async (msg) => {
   const { orderId, amountCents, orderCreatedAt } = msg.payload as {
     orderId: string;
     amountCents: number;
@@ -115,7 +113,7 @@ await bus.subscribe('order.created', async (msg) => {
   };
   await executeMoneyMovement({
     externalIdempotencyKey: `charge-order-${orderId}`,
-    headers: msg.headers, // preserves x-txbus-original-occurred-at & x-txbus-replayed-from
+    headers: msg.headers, // wire headers preserve x-txbus-original-occurred-at & x-txbus-replayed-from
     messageTimestamp: new Date(orderCreatedAt), // domain timestamp — never bare broker delivery msg.timestamp
     findExistingLocalRecord: () => paymentsRepo.findByOrderId(orderId),
     executeExternalEffect: (key) =>
@@ -123,21 +121,39 @@ await bus.subscribe('order.created', async (msg) => {
         { amount: amountCents, currency: 'usd', metadata: { orderId } },
         { idempotencyKey: key },
       ),
-    // Stripe cannot search by idempotencyKey; reconcile via orderId stored in charge metadata
     reconcileExternalProvider: async () => {
       const res = await stripe.charges.search({ query: `metadata['orderId']:'${orderId}'` });
       return res.data[0] ?? null;
     },
     commitInTransaction: (charge) =>
-      db.transaction(async (tx) => {
+      paymentDb.transaction(async (tx) => {
         const payment = await paymentsRepo.insertInTx(tx, { orderId, chargeId: charge.id });
-        await bus.enqueueInTx(tx, {
+        await paymentBus.enqueueInTx(tx, {
           destination: 'shipping.label',
           payload: { orderId, paymentId: payment.id },
         });
         return payment;
       }),
   });
+});
+
+paymentBus.createRelay({ publishConcurrency: 4 }).start();
+```
+
+### Service C — `notification-service` (consumer-only microservice, zero outbox table needed)
+
+```ts
+import { createTxBus } from '@txbus/core';
+
+// Consumer-only services omit `outbox` completely — just pass broker(s) + optional idempotency store
+const notifyBus = createTxBus({
+  idempotency: notifyIdempotency,
+  brokers: { notify: rabbitAdapter },
+  routes: { 'notify.#': 'notify' },
+});
+
+await notifyBus.subscribe('notify.vip', async (msg) => {
+  await sendVipEmail(msg.payload);
 });
 ```
 
