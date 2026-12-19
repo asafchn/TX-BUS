@@ -414,7 +414,7 @@ export function LiveDemoApp(): JSX.Element {
         : 'var(--error)';
 
   return (
-    <main className="mx-auto max-w-[1160px] px-4 py-3.5 space-y-3 min-w-0">
+    <main className="mx-auto max-w-[1320px] px-4 py-3.5 space-y-3 min-w-0">
       {/* Top Control Bar */}
       <header className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
         <div
@@ -523,7 +523,13 @@ export function LiveDemoApp(): JSX.Element {
             Orders <strong className="text-[var(--foreground)] font-semibold">{state.metrics.orders}</strong>
           </span>
           <span>
+            Fraud <strong className="text-[var(--foreground)] font-semibold">{state.metrics.fraudChecks}</strong>
+          </span>
+          <span>
             Stripe <strong className="text-[var(--success)] font-semibold">{stripeFormatted}</strong>
+          </span>
+          <span>
+            Fulfilled <strong className="text-[var(--foreground)] font-semibold">{state.metrics.fulfilled}</strong>
           </span>
           <span>
             Dedup <strong className="text-[var(--foreground)] font-semibold">{state.metrics.dedup}</strong>
@@ -541,7 +547,7 @@ export function LiveDemoApp(): JSX.Element {
             Notify <strong className="text-[var(--foreground)] font-semibold">{state.metrics.notify}</strong>
           </span>
           <span>
-            Analytics <strong className="text-[var(--foreground)] font-semibold">{state.metrics.analytics}</strong>
+            Audit <strong className="text-[var(--foreground)] font-semibold">{state.metrics.analytics}</strong>
           </span>
         </div>
 

@@ -49,12 +49,15 @@ function makeState(overrides: Partial<DemoState> = {}): DemoState {
     armedCrashes: ['relay:after_publish', 'worker:after_stripe'],
     metrics: {
       orders: 2,
+      fraudChecks: 2,
       stripe: 299.98,
+      fulfilled: 2,
       dedup: 1,
       dlq: 0,
       lost: 0,
       notify: 2,
       analytics: 2,
+      securityBlocked: 0,
     },
     infra: {
       pg: true,
@@ -121,12 +124,14 @@ describe('LiveDemoApp', () => {
 
     // Bottom ledger counters
     expect(screen.getByText('Orders').querySelector('strong')).toHaveTextContent('2');
+    expect(screen.getByText('Fraud').querySelector('strong')).toHaveTextContent('2');
     expect(screen.getByText('Stripe').querySelector('strong')).toHaveTextContent('$299.98');
+    expect(screen.getByText('Fulfilled').querySelector('strong')).toHaveTextContent('2');
     expect(screen.getByText('Dedup').querySelector('strong')).toHaveTextContent('1');
     expect(screen.getByText('DLQ').querySelector('strong')).toHaveTextContent('0');
     expect(screen.getByText('Lost').querySelector('strong')).toHaveTextContent('0');
     expect(screen.getByText('Notify').querySelector('strong')).toHaveTextContent('2');
-    expect(screen.getByText('Analytics').querySelector('strong')).toHaveTextContent('2');
+    expect(screen.getByText('Audit').querySelector('strong')).toHaveTextContent('2');
 
     // Infra readiness dots
     expect(screen.getByTitle('PG: ready')).toBeInTheDocument();
@@ -223,6 +228,47 @@ describe('LiveDemoApp', () => {
         method: 'POST',
         body: JSON.stringify({
           armedCrashes: ['relay:after_publish', 'worker:after_stripe', 'api:before_commit', 'api:after_commit'],
+        }),
+      }),
+    );
+
+    // Expanding API Gateway opens its security crash lines
+    await user.click(screen.getByRole('button', { name: 'Inspect code & toggle crash points on API Gateway' }));
+    const invalidSigBtn = screen.getByRole('button', { name: /reject invalid HMAC-SHA256 signature/i });
+    await user.click(invalidSigBtn);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          armedCrashes: [
+            'relay:after_publish',
+            'worker:after_stripe',
+            'api:before_commit',
+            'api:after_commit',
+            'security:invalid_sig',
+          ],
+        }),
+      }),
+    );
+
+    // Expanding Fraud & Risk opens its fraud crash lines
+    await user.click(screen.getByRole('button', { name: 'Inspect code & toggle crash points on Fraud & Risk' }));
+    const fraudHighRiskBtn = screen.getByRole('button', { name: /high risk score -> NonRetryableError -> DLQ/i });
+    await user.click(fraudHighRiskBtn);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:4000/api/config',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          armedCrashes: [
+            'relay:after_publish',
+            'worker:after_stripe',
+            'api:before_commit',
+            'api:after_commit',
+            'security:invalid_sig',
+            'fraud:high_risk',
+          ],
         }),
       }),
     );

@@ -1,12 +1,16 @@
 export type DemoMode = 'sqs' | 'kafka' | 'rabbitmq' | 'optimal';
 
-export type CrashNodeId = 'api' | 'relay' | 'worker' | 'down';
+export type CrashNodeId = 'security' | 'api' | 'relay' | 'fraud' | 'worker' | 'down';
 
 export type CrashPoint =
+  | 'security:invalid_sig'
+  | 'security:rate_limit'
   | 'api:before_commit'
   | 'api:after_commit'
   | 'relay:after_claim'
   | 'relay:after_publish'
+  | 'fraud:timeout'
+  | 'fraud:high_risk'
   | 'worker:before_stripe'
   | 'worker:after_stripe'
   | 'worker:after_commit'
@@ -14,8 +18,10 @@ export type CrashPoint =
   | 'down:exhaust_dlq';
 
 export const LEGACY_CRASH_POINT_MAP: Readonly<Record<string, CrashPoint>> = {
+  security: 'security:rate_limit',
   api: 'api:before_commit',
   relay: 'relay:after_publish',
+  fraud: 'fraud:timeout',
   worker: 'worker:after_stripe',
   down: 'down:exhaust_dlq',
 };
@@ -35,6 +41,31 @@ export interface NodeCodeSpec {
 }
 
 export const CRASH_CODE_SPECS: Readonly<Record<CrashNodeId, NodeCodeSpec>> = {
+  security: {
+    nodeId: 'security',
+    title: 'API Gateway / Security',
+    fileHint: 'verifyGatewayRequest()',
+    lines: [
+      { code: 'const sig = req.headers["x-txbus-signature"];' },
+      { code: 'const expected = hmacSha256(signingSecret, req.rawBody);' },
+      {
+        code: '// reject invalid HMAC-SHA256 signature',
+        crashPoint: 'security:invalid_sig',
+        crashLabel: 'Invalid HMAC-SHA256',
+        effectHint: '401 -> key retry',
+      },
+      { code: 'if (!timingSafeEqual(sig, expected)) return res.status(401);' },
+      { code: 'const allowed = await rateLimiter.consume(req.clientIp);' },
+      {
+        code: '// trigger token-bucket rate limit (429)',
+        crashPoint: 'security:rate_limit',
+        crashLabel: 'Rate limit exceeded',
+        effectHint: '429 -> backoff retry',
+      },
+      { code: 'if (!allowed) return res.status(429);' },
+      { code: 'return next();' },
+    ],
+  },
   api: {
     nodeId: 'api',
     title: 'Order API',
@@ -85,6 +116,30 @@ export const CRASH_CODE_SPECS: Readonly<Record<CrashNodeId, NodeCodeSpec>> = {
       { code: '}' },
     ],
   },
+  fraud: {
+    nodeId: 'fraud',
+    title: 'Fraud & Risk',
+    fileHint: 'scoreOrderRisk()',
+    lines: [
+      { code: 'async function scoreOrderRisk(msg) {' },
+      {
+        code: '  // timeout calling external risk scorer',
+        crashPoint: 'fraud:timeout',
+        crashLabel: 'Risk engine timeout',
+        effectHint: 'Timeout -> retries',
+      },
+      { code: '  const { score } = await riskEngine.evaluate(msg.payload);' },
+      {
+        code: '  // high risk score -> NonRetryableError -> DLQ',
+        crashPoint: 'fraud:high_risk',
+        crashLabel: 'High risk -> DLQ',
+        effectHint: 'NonRetryable -> DLQ',
+      },
+      { code: '  await db.query("INSERT INTO demo_fraud_checks ...");' },
+      { code: '  return { decision: "APPROVE", score };' },
+      { code: '}' },
+    ],
+  },
   worker: {
     nodeId: 'worker',
     title: 'Payment Worker',
@@ -117,10 +172,10 @@ export const CRASH_CODE_SPECS: Readonly<Record<CrashNodeId, NodeCodeSpec>> = {
   },
   down: {
     nodeId: 'down',
-    title: 'Shipping Service',
-    fileHint: 'handleShipping()',
+    title: 'Fulfillment & Inventory',
+    fileHint: 'handleFulfillment()',
     lines: [
-      { code: 'async function handleShipping(msg) {' },
+      { code: 'async function handleFulfillment(msg) {' },
       {
         code: '  // fail once (503), then succeed',
         crashPoint: 'down:transient_once',
@@ -133,7 +188,10 @@ export const CRASH_CODE_SPECS: Readonly<Record<CrashNodeId, NodeCodeSpec>> = {
         crashLabel: 'Persistent fail -> DLQ',
         effectHint: '3x fail -> DLQ',
       },
-      { code: '  await db.query("INSERT INTO demo_shipments ...");' },
+      { code: '  await withPostgresTransaction(pool, async (tx) => {' },
+      { code: '    await tx.query("UPDATE demo_inventory SET reserved = reserved + 1 ...");' },
+      { code: '    await tx.query("INSERT INTO demo_shipments ...");' },
+      { code: '  });' },
       { code: '}' },
     ],
   },
@@ -141,7 +199,14 @@ export const CRASH_CODE_SPECS: Readonly<Record<CrashNodeId, NodeCodeSpec>> = {
 
 export function crashNodeForPoint(point: CrashPoint): CrashNodeId {
   const prefix = point.split(':')[0];
-  if (prefix === 'api' || prefix === 'relay' || prefix === 'worker' || prefix === 'down') {
+  if (
+    prefix === 'security' ||
+    prefix === 'api' ||
+    prefix === 'relay' ||
+    prefix === 'fraud' ||
+    prefix === 'worker' ||
+    prefix === 'down'
+  ) {
     return prefix;
   }
   return 'api';
@@ -153,12 +218,15 @@ export type InfraStatus = Record<InfraKey, boolean>;
 
 export interface DemoMetrics {
   orders: number;
+  fraudChecks: number;
   stripe: number;
+  fulfilled: number;
   dedup: number;
   dlq: number;
   lost: number;
   notify: number;
   analytics: number;
+  securityBlocked: number;
 }
 
 export interface DemoState {
@@ -213,12 +281,15 @@ export const DEFAULT_DEMO_STATE: DemoState = {
   armedCrashes: [],
   metrics: {
     orders: 0,
+    fraudChecks: 0,
     stripe: 0,
+    fulfilled: 0,
     dedup: 0,
     dlq: 0,
     lost: 0,
     notify: 0,
     analytics: 0,
+    securityBlocked: 0,
   },
   infra: { ...DEFAULT_INFRA_STATUS },
   inFlight: false,
@@ -226,10 +297,14 @@ export const DEFAULT_DEMO_STATE: DemoState = {
 
 const VALID_MODES: ReadonlySet<string> = new Set<DemoMode>(['sqs', 'kafka', 'rabbitmq', 'optimal']);
 const VALID_CRASH_POINTS: ReadonlySet<string> = new Set<CrashPoint>([
+  'security:invalid_sig',
+  'security:rate_limit',
   'api:before_commit',
   'api:after_commit',
   'relay:after_claim',
   'relay:after_publish',
+  'fraud:timeout',
+  'fraud:high_risk',
   'worker:before_stripe',
   'worker:after_stripe',
   'worker:after_commit',
@@ -289,12 +364,16 @@ export function normalizeDemoState(
     statusText: typeof raw.statusText === 'string' ? raw.statusText : prev.statusText,
     metrics: {
       orders: typeof rawMetrics?.orders === 'number' ? rawMetrics.orders : prev.metrics.orders,
+      fraudChecks: typeof rawMetrics?.fraudChecks === 'number' ? rawMetrics.fraudChecks : prev.metrics.fraudChecks,
       stripe: stripeValue,
+      fulfilled: typeof rawMetrics?.fulfilled === 'number' ? rawMetrics.fulfilled : prev.metrics.fulfilled,
       dedup: typeof rawMetrics?.dedup === 'number' ? rawMetrics.dedup : prev.metrics.dedup,
       dlq: typeof rawMetrics?.dlq === 'number' ? rawMetrics.dlq : prev.metrics.dlq,
       lost: typeof rawMetrics?.lost === 'number' ? rawMetrics.lost : prev.metrics.lost,
       notify: typeof rawMetrics?.notify === 'number' ? rawMetrics.notify : prev.metrics.notify,
       analytics: typeof rawMetrics?.analytics === 'number' ? rawMetrics.analytics : prev.metrics.analytics,
+      securityBlocked:
+        typeof rawMetrics?.securityBlocked === 'number' ? rawMetrics.securityBlocked : prev.metrics.securityBlocked,
     },
     infra: {
       pg: typeof rawInfra?.pg === 'boolean' ? rawInfra.pg : prev.infra.pg,

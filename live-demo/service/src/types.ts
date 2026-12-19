@@ -1,12 +1,16 @@
 export type DemoMode = 'sqs' | 'kafka' | 'rabbitmq' | 'optimal';
 
-export type CrashNodeId = 'api' | 'relay' | 'worker' | 'down';
+export type CrashNodeId = 'security' | 'api' | 'relay' | 'fraud' | 'worker' | 'down';
 
 export type CrashPoint =
+  | 'security:rate_limit'
+  | 'security:invalid_sig'
   | 'api:before_commit'
   | 'api:after_commit'
   | 'relay:after_claim'
   | 'relay:after_publish'
+  | 'fraud:timeout'
+  | 'fraud:high_risk'
   | 'worker:before_stripe'
   | 'worker:after_stripe'
   | 'worker:after_commit'
@@ -14,8 +18,10 @@ export type CrashPoint =
   | 'down:exhaust_dlq';
 
 export const LEGACY_CRASH_POINT_MAP: Readonly<Record<string, CrashPoint>> = {
+  security: 'security:rate_limit',
   api: 'api:before_commit',
   relay: 'relay:after_publish',
+  fraud: 'fraud:timeout',
   worker: 'worker:after_stripe',
   down: 'down:exhaust_dlq',
 };
@@ -39,6 +45,9 @@ export interface DemoMetrics {
   lost: number;
   notifications: number;
   analyticsEvents: number;
+  fraudChecks: number;
+  fulfilled: number;
+  securityBlocked: number;
   // Aliases consumed by live-demo/web normalizeDemoState
   stripe: number;
   dedup: number;
@@ -133,10 +142,14 @@ export const VALID_MODES: ReadonlySet<string> = new Set<DemoMode>([
 ]);
 
 export const VALID_CRASH_POINTS: ReadonlySet<string> = new Set<CrashPoint>([
+  'security:rate_limit',
+  'security:invalid_sig',
   'api:before_commit',
   'api:after_commit',
   'relay:after_claim',
   'relay:after_publish',
+  'fraud:timeout',
+  'fraud:high_risk',
   'worker:before_stripe',
   'worker:after_stripe',
   'worker:after_commit',

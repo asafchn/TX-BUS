@@ -2,10 +2,21 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { IdempotencyAcquireResult, IdempotencyStore } from '@txbus/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SwitchableIdempotencyStore } from '../src/engine.js';
+import {
+  signHmacSha256,
+  SlidingWindowRateLimiter,
+  SwitchableIdempotencyStore,
+  verifyHmacSha256,
+} from '../src/engine.js';
 import { EventBus } from '../src/event-bus.js';
 import { createDemoServer, type DemoEngineLike } from '../src/server.js';
-import type { ConfigUpdateInput, DemoState, TransactionResult } from '../src/types.js';
+import {
+  normalizeCrashPoint,
+  VALID_CRASH_POINTS,
+  type ConfigUpdateInput,
+  type DemoState,
+  type TransactionResult,
+} from '../src/types.js';
 
 class InMemoryIdemStore implements IdempotencyStore {
   readonly records = new Map<
@@ -77,6 +88,9 @@ function createFakeEngine(eventBus: EventBus): DemoEngineLike {
       lost: 0,
       notifications: 0,
       analyticsEvents: 0,
+      fraudChecks: 0,
+      fulfilled: 0,
+      securityBlocked: 0,
       stripe: 0,
       dedup: 0,
       notify: 0,
@@ -108,7 +122,7 @@ function createFakeEngine(eventBus: EventBus): DemoEngineLike {
       }
       if (input.armedCrashes !== undefined) {
         for (const c of input.armedCrashes) {
-          if (!['api', 'relay', 'worker', 'down'].includes(c)) {
+          if (!normalizeCrashPoint(String(c))) {
             throw new Error(`Invalid crash point "${String(c)}"`);
           }
         }
@@ -170,6 +184,9 @@ function createFakeEngine(eventBus: EventBus): DemoEngineLike {
           lost: 0,
           notifications: 0,
           analyticsEvents: 0,
+          fraudChecks: 0,
+          fulfilled: 0,
+          securityBlocked: 0,
           stripe: 0,
           dedup: 0,
           notify: 0,
@@ -383,5 +400,65 @@ describe('createDemoServer HTTP + SSE endpoints', () => {
     // Allow close event to propagate on server socket
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(eventBus.clientCount).toBe(0);
+  });
+});
+
+describe('Security HMAC-SHA256, sliding-window rate limiter, and crash points', () => {
+  it('signs and verifies HMAC-SHA256 payloads with constant-time comparison', () => {
+    const payload = 'order-ord-1234:ord-1234:14999:vip';
+    const secret = 'test-hmac-secret';
+    const sig = signHmacSha256(payload, secret);
+
+    expect(verifyHmacSha256(payload, sig, secret)).toBe(true);
+    expect(verifyHmacSha256(payload, sig, 'wrong-secret')).toBe(false);
+    expect(verifyHmacSha256(`${payload}:tampered`, sig, secret)).toBe(false);
+    expect(verifyHmacSha256(payload, 'not-valid-hex', secret)).toBe(false);
+  });
+
+  it('enforces sliding-window rate limits in memory and falls back when Redis errors', async () => {
+    const limiter = new SlidingWindowRateLimiter(1000, 2);
+
+    const r1 = await limiter.check('client-orders', null, 1000);
+    const r2 = await limiter.check('client-orders', null, 1200);
+    const r3 = await limiter.check('client-orders', null, 1500);
+    expect(r1.allowed).toBe(true);
+    expect(r2.allowed).toBe(true);
+    expect(r3.allowed).toBe(false);
+    expect(r3.count).toBe(3);
+
+    // After window slides past first entries
+    const r4 = await limiter.check('client-orders', null, 2600);
+    expect(r4.allowed).toBe(true);
+    expect(r4.count).toBe(1);
+
+    // Fallback when Redis throws
+    const brokenRedis = {
+      async zremrangebyscore(): Promise<number> {
+        throw new Error('Redis down');
+      },
+      async zadd(): Promise<number> {
+        return 1;
+      },
+      async zcard(): Promise<number> {
+        return 1;
+      },
+      async pexpire(): Promise<number> {
+        return 1;
+      },
+    };
+    const r5 = await limiter.check('client-orders', brokenRedis, 2700);
+    expect(r5.allowed).toBe(true);
+    expect(r5.count).toBe(2);
+  });
+
+  it('validates all 13 granular crash points including security and fraud stages', () => {
+    expect(VALID_CRASH_POINTS.size).toBe(13);
+    expect(normalizeCrashPoint('security:rate_limit')).toBe('security:rate_limit');
+    expect(normalizeCrashPoint('security:invalid_sig')).toBe('security:invalid_sig');
+    expect(normalizeCrashPoint('fraud:timeout')).toBe('fraud:timeout');
+    expect(normalizeCrashPoint('fraud:high_risk')).toBe('fraud:high_risk');
+    expect(normalizeCrashPoint('security')).toBe('security:rate_limit');
+    expect(normalizeCrashPoint('fraud')).toBe('fraud:timeout');
+    expect(normalizeCrashPoint('unknown:point')).toBeNull();
   });
 });

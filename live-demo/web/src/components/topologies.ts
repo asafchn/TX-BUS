@@ -2,6 +2,7 @@ import type { CrashNodeId, DemoMode } from '@/types/demo';
 
 export type NodeShape =
   | 'client'
+  | 'shield'
   | 'service'
   | 'db'
   | 'redis'
@@ -46,120 +47,144 @@ export const MODE_TABS: readonly { mode: DemoMode; label: string }[] = [
 export const TOPOLOGIES: Record<DemoMode, TopologyDefinition> = {
   sqs: {
     nodes: [
-      { id: 'client', shape: 'client', x: 14, y: 142, w: 98, h: 78, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
-      { id: 'api', shape: 'service', x: 142, y: 40, w: 144, h: 70, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
-      { id: 'db', shape: 'db', x: 146, y: 162, w: 136, h: 96, title: 'Postgres', sub: 'tx + outbox', tag: 'idem fallback', tier: 'MUST' },
-      { id: 'redis', shape: 'redis', x: 320, y: 36, w: 136, h: 66, title: 'Redis', sub: 'SET NX Lua', tier: 'OPT' },
-      { id: 'relay', shape: 'service', x: 316, y: 172, w: 146, h: 74, title: 'Outbox Relay', sub: 'SKIP LOCKED', tag: 'Lease Fenced', tier: 'MUST', crashable: true, crashPoint: 'relay' },
-      { id: 'broker1', shape: 'sns', x: 498, y: 56, w: 186, h: 66, title: 'AWS SNS', sub: 'Fan-out Topic', tier: 'OPT' },
-      { id: 'broker2', shape: 'sqs', x: 498, y: 174, w: 186, h: 74, title: 'AWS SQS', sub: 'pay · ship · vip', tier: 'MUST' },
-      { id: 'worker', shape: 'service', x: 856, y: 20, w: 244, h: 74, title: 'Payment + Stripe', sub: 'charge-order-ID', tag: 'Ack Last · 24h Safe', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
-      { id: 'down', shape: 'service', x: 856, y: 112, w: 244, h: 74, title: 'Shipping Service', sub: 'Auto-Extend 12h', tag: 'MaxReceive: 3', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
-      { id: 'notify', shape: 'service', x: 856, y: 204, w: 244, h: 72, title: 'Notification Service', sub: 'VIP → Standard SQS', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
-      { id: 'analytics', shape: 'service', x: 856, y: 294, w: 244, h: 72, title: 'Analytics Service', sub: 'Warehouse Events', tag: 'Plug-in Consumer', accent: 'var(--chart-5)', tier: 'OPT' },
-      { id: 'dlq', shape: 'dlq', x: 316, y: 396, w: 420, h: 54, title: 'SQS DLQ → DB → Outbox Replay', sub: 'PENDING_REVIEW → REPLAYED', tier: 'MUST' },
+      { id: 'client', shape: 'client', x: 16, y: 56, w: 94, h: 74, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+      { id: 'security', shape: 'shield', x: 144, y: 54, w: 160, h: 76, title: 'API Gateway', sub: 'HMAC + Rate Limit', tag: 'TLS · WAF', accent: 'var(--primary)', tier: 'MUST', crashable: true, crashPoint: 'security' },
+      { id: 'api', shape: 'service', x: 342, y: 54, w: 148, h: 76, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
+      { id: 'db', shape: 'db', x: 344, y: 204, w: 144, h: 100, title: 'Postgres', sub: 'orders + outbox', tag: 'audit + idem', tier: 'MUST' },
+      { id: 'redis', shape: 'redis', x: 528, y: 56, w: 148, h: 68, title: 'Redis', sub: 'Idem + Rate Limit', tier: 'OPT' },
+      { id: 'relay', shape: 'service', x: 528, y: 216, w: 148, h: 76, title: 'Outbox Relay', sub: 'SKIP LOCKED', tag: 'Lease Fenced', tier: 'MUST', crashable: true, crashPoint: 'relay' },
+      { id: 'broker1', shape: 'sns', x: 722, y: 86, w: 184, h: 66, title: 'AWS SNS', sub: 'Fan-out Topic', tier: 'OPT' },
+      { id: 'broker2', shape: 'sqs', x: 722, y: 214, w: 184, h: 76, title: 'AWS SQS', sub: 'pay · ship · vip', tier: 'MUST' },
+      { id: 'fraud', shape: 'service', x: 1020, y: 20, w: 244, h: 70, title: 'Fraud & Risk', sub: 'scoreOrderRisk()', tag: 'Risk Gate · DLQ', accent: 'var(--chart-4)', tier: 'MUST', crashable: true, crashPoint: 'fraud' },
+      { id: 'worker', shape: 'service', x: 1020, y: 104, w: 244, h: 70, title: 'Payment + Stripe', sub: 'charge-order-ID', tag: 'Ack Last · 24h Safe', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
+      { id: 'down', shape: 'service', x: 1020, y: 188, w: 244, h: 70, title: 'Fulfillment + Stock', sub: 'Auto-Extend 12h', tag: 'MaxReceive: 3', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
+      { id: 'notify', shape: 'service', x: 1020, y: 272, w: 244, h: 68, title: 'Notifications', sub: 'VIP -> Standard SQS', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
+      { id: 'analytics', shape: 'service', x: 1020, y: 354, w: 244, h: 68, title: 'Analytics & Audit', sub: 'Warehouse Events', tag: 'Plug-in Consumer', accent: 'var(--chart-5)', tier: 'OPT' },
+      { id: 'dlq', shape: 'dlq', x: 500, y: 446, w: 430, h: 54, title: 'DLQ Vault', sub: 'txbus_dead_letters · Replay -> Outbox', tier: 'MUST' },
     ],
     edges: [
-      ['client', 'api'],
+      ['client', 'security'],
+      ['security', 'api'],
+      ['security', 'redis'],
       ['api', 'redis'],
       ['api', 'db'],
       ['db', 'relay'],
       ['relay', 'broker1'],
       ['broker1', 'broker2'],
-      ['broker1', 'worker'],
+      ['broker1', 'fraud'],
+      ['fraud', 'worker'],
       ['broker2', 'down'],
       ['broker2', 'notify'],
       ['broker1', 'analytics'],
+      ['fraud', 'dlq'],
       ['down', 'dlq'],
       ['dlq', 'db'],
     ],
   },
   kafka: {
     nodes: [
-      { id: 'client', shape: 'client', x: 14, y: 142, w: 98, h: 78, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
-      { id: 'api', shape: 'service', x: 142, y: 40, w: 144, h: 70, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
-      { id: 'db', shape: 'db', x: 146, y: 162, w: 136, h: 96, title: 'Postgres', sub: 'tx + outbox', tag: 'idem fallback', tier: 'MUST' },
-      { id: 'redis', shape: 'redis', x: 320, y: 36, w: 136, h: 66, title: 'Redis', sub: 'SET NX Lua', tier: 'OPT' },
-      { id: 'relay', shape: 'service', x: 316, y: 172, w: 146, h: 74, title: 'Outbox Relay', sub: 'SKIP LOCKED', tag: 'Lease Fenced', tier: 'MUST', crashable: true, crashPoint: 'relay' },
-      { id: 'broker1', shape: 'kafka', x: 498, y: 162, w: 204, h: 86, title: 'Kafka', sub: 'orders.created', tier: 'MUST' },
-      { id: 'worker', shape: 'service', x: 856, y: 20, w: 244, h: 74, title: 'Payment + Stripe', sub: 'eachBatch Commit', tag: 'lastOffset() only', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
-      { id: 'down', shape: 'service', x: 856, y: 112, w: 244, h: 74, title: 'Shipping Service', sub: 'Group: shipping', tag: 'App DLQ Guard', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
-      { id: 'notify', shape: 'service', x: 856, y: 204, w: 244, h: 72, title: 'Notification Service', sub: 'Group: notify', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
-      { id: 'analytics', shape: 'service', x: 856, y: 294, w: 244, h: 72, title: 'Analytics Service', sub: '500/batch · Replay', tag: 'Historical Stream', accent: 'var(--chart-5)', tier: 'OPT' },
-      { id: 'dlq', shape: 'dlq', x: 316, y: 396, w: 420, h: 54, title: 'Kafka DLQ Topic → DB → Outbox Replay', sub: 'App-Level DLQ → Zero Partition Block', tier: 'MUST' },
+      { id: 'client', shape: 'client', x: 16, y: 56, w: 94, h: 74, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+      { id: 'security', shape: 'shield', x: 144, y: 54, w: 160, h: 76, title: 'API Gateway', sub: 'HMAC + Rate Limit', tag: 'TLS · WAF', accent: 'var(--primary)', tier: 'MUST', crashable: true, crashPoint: 'security' },
+      { id: 'api', shape: 'service', x: 342, y: 54, w: 148, h: 76, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
+      { id: 'db', shape: 'db', x: 344, y: 204, w: 144, h: 100, title: 'Postgres', sub: 'orders + outbox', tag: 'audit + idem', tier: 'MUST' },
+      { id: 'redis', shape: 'redis', x: 528, y: 56, w: 148, h: 68, title: 'Redis', sub: 'Idem + Rate Limit', tier: 'OPT' },
+      { id: 'relay', shape: 'service', x: 528, y: 216, w: 148, h: 76, title: 'Outbox Relay', sub: 'SKIP LOCKED', tag: 'Lease Fenced', tier: 'MUST', crashable: true, crashPoint: 'relay' },
+      { id: 'broker1', shape: 'kafka', x: 722, y: 208, w: 184, h: 86, title: 'Kafka', sub: 'orders.created', tier: 'MUST' },
+      { id: 'fraud', shape: 'service', x: 1020, y: 20, w: 244, h: 70, title: 'Fraud & Risk', sub: 'scoreOrderRisk()', tag: 'Group: fraud · DLQ', accent: 'var(--chart-4)', tier: 'MUST', crashable: true, crashPoint: 'fraud' },
+      { id: 'worker', shape: 'service', x: 1020, y: 104, w: 244, h: 70, title: 'Payment + Stripe', sub: 'eachBatch Commit', tag: 'lastOffset() only', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
+      { id: 'down', shape: 'service', x: 1020, y: 188, w: 244, h: 70, title: 'Fulfillment + Stock', sub: 'Group: fulfill', tag: 'App DLQ Guard', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
+      { id: 'notify', shape: 'service', x: 1020, y: 272, w: 244, h: 68, title: 'Notifications', sub: 'Group: notify', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
+      { id: 'analytics', shape: 'service', x: 1020, y: 354, w: 244, h: 68, title: 'Analytics & Audit', sub: '500/batch · Replay', tag: 'Historical Stream', accent: 'var(--chart-5)', tier: 'OPT' },
+      { id: 'dlq', shape: 'dlq', x: 500, y: 446, w: 430, h: 54, title: 'DLQ Vault', sub: 'txbus_dead_letters · Replay -> Outbox', tier: 'MUST' },
     ],
     edges: [
-      ['client', 'api'],
+      ['client', 'security'],
+      ['security', 'api'],
+      ['security', 'redis'],
       ['api', 'redis'],
       ['api', 'db'],
       ['db', 'relay'],
       ['relay', 'broker1'],
-      ['broker1', 'worker'],
+      ['broker1', 'fraud'],
+      ['fraud', 'worker'],
       ['broker1', 'down'],
       ['broker1', 'notify'],
       ['broker1', 'analytics'],
+      ['fraud', 'dlq'],
       ['down', 'dlq'],
       ['dlq', 'db'],
     ],
   },
   rabbitmq: {
     nodes: [
-      { id: 'client', shape: 'client', x: 14, y: 142, w: 98, h: 78, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
-      { id: 'api', shape: 'service', x: 142, y: 40, w: 144, h: 70, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
-      { id: 'db', shape: 'db', x: 146, y: 162, w: 136, h: 96, title: 'Postgres', sub: 'tx + outbox', tag: 'idem fallback', tier: 'MUST' },
-      { id: 'redis', shape: 'redis', x: 320, y: 36, w: 136, h: 66, title: 'Redis', sub: 'SET NX Lua', tier: 'OPT' },
-      { id: 'relay', shape: 'service', x: 316, y: 172, w: 146, h: 74, title: 'Outbox Relay', sub: 'ConfirmChannel', tag: 'waitForConfirms', tier: 'MUST', crashable: true, crashPoint: 'relay' },
-      { id: 'broker1', shape: 'rmq', x: 498, y: 92, w: 204, h: 78, title: 'Quorum Queue', sub: 'delivery-limit: 3', tier: 'MUST' },
-      { id: 'broker2', shape: 'rmq', x: 498, y: 208, w: 204, h: 78, title: 'Priority Queue', sub: 'max-prio:10 pre:1', tier: 'OPT' },
-      { id: 'worker', shape: 'service', x: 856, y: 20, w: 244, h: 74, title: 'Payment + Stripe', sub: 'channel.ack() last', tag: 'Zero Double Charge', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
-      { id: 'down', shape: 'service', x: 856, y: 112, w: 244, h: 74, title: 'Shipping Service', sub: 'TTL Retry → DLX', tag: 'prefetch: 1', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
-      { id: 'notify', shape: 'service', x: 856, y: 204, w: 244, h: 72, title: 'Notification Service', sub: 'VIP prio:9 First', tag: 'Topic: notify.*.sms', accent: 'var(--chart-2)', tier: 'OPT' },
-      { id: 'analytics', shape: 'service', x: 856, y: 294, w: 244, h: 72, title: 'Analytics Service', sub: 'Topic: #.created', tag: 'Plug-in Consumer', accent: 'var(--chart-5)', tier: 'OPT' },
-      { id: 'dlq', shape: 'dlq', x: 316, y: 396, w: 420, h: 54, title: 'DLX → orders.dlq → Outbox Replay', sub: 'Strip x-death → PENDING_REVIEW → REPLAYED', tier: 'MUST' },
+      { id: 'client', shape: 'client', x: 16, y: 56, w: 94, h: 74, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+      { id: 'security', shape: 'shield', x: 144, y: 54, w: 160, h: 76, title: 'API Gateway', sub: 'HMAC + Rate Limit', tag: 'TLS · WAF', accent: 'var(--primary)', tier: 'MUST', crashable: true, crashPoint: 'security' },
+      { id: 'api', shape: 'service', x: 342, y: 54, w: 148, h: 76, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
+      { id: 'db', shape: 'db', x: 344, y: 204, w: 144, h: 100, title: 'Postgres', sub: 'orders + outbox', tag: 'audit + idem', tier: 'MUST' },
+      { id: 'redis', shape: 'redis', x: 528, y: 56, w: 148, h: 68, title: 'Redis', sub: 'Idem + Rate Limit', tier: 'OPT' },
+      { id: 'relay', shape: 'service', x: 528, y: 216, w: 148, h: 76, title: 'Outbox Relay', sub: 'ConfirmChannel', tag: 'waitForConfirms', tier: 'MUST', crashable: true, crashPoint: 'relay' },
+      { id: 'broker1', shape: 'rmq', x: 722, y: 112, w: 184, h: 78, title: 'Quorum Queue', sub: 'delivery-limit: 3', tier: 'MUST' },
+      { id: 'broker2', shape: 'rmq', x: 722, y: 236, w: 184, h: 78, title: 'Priority Queue', sub: 'max-prio:10 pre:1', tier: 'OPT' },
+      { id: 'fraud', shape: 'service', x: 1020, y: 20, w: 244, h: 70, title: 'Fraud & Risk', sub: 'scoreOrderRisk()', tag: 'DLX on High Risk', accent: 'var(--chart-4)', tier: 'MUST', crashable: true, crashPoint: 'fraud' },
+      { id: 'worker', shape: 'service', x: 1020, y: 104, w: 244, h: 70, title: 'Payment + Stripe', sub: 'channel.ack() last', tag: 'Zero Double Charge', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
+      { id: 'down', shape: 'service', x: 1020, y: 188, w: 244, h: 70, title: 'Fulfillment + Stock', sub: 'TTL Retry -> DLX', tag: 'prefetch: 1', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
+      { id: 'notify', shape: 'service', x: 1020, y: 272, w: 244, h: 68, title: 'Notifications', sub: 'VIP prio:9 First', tag: 'Topic: notify.*.sms', accent: 'var(--chart-2)', tier: 'OPT' },
+      { id: 'analytics', shape: 'service', x: 1020, y: 354, w: 244, h: 68, title: 'Analytics & Audit', sub: 'Topic: #.created', tag: 'Plug-in Consumer', accent: 'var(--chart-5)', tier: 'OPT' },
+      { id: 'dlq', shape: 'dlq', x: 500, y: 446, w: 430, h: 54, title: 'DLQ Vault', sub: 'txbus_dead_letters · Replay -> Outbox', tier: 'MUST' },
     ],
     edges: [
-      ['client', 'api'],
+      ['client', 'security'],
+      ['security', 'api'],
+      ['security', 'redis'],
       ['api', 'redis'],
       ['api', 'db'],
       ['db', 'relay'],
       ['relay', 'broker1'],
       ['relay', 'broker2'],
-      ['broker1', 'worker'],
+      ['broker1', 'fraud'],
+      ['fraud', 'worker'],
       ['broker1', 'down'],
       ['broker2', 'notify'],
       ['broker1', 'analytics'],
+      ['fraud', 'dlq'],
       ['down', 'dlq'],
       ['dlq', 'db'],
     ],
   },
   optimal: {
     nodes: [
-      { id: 'client', shape: 'client', x: 14, y: 142, w: 98, h: 78, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
-      { id: 'api', shape: 'service', x: 142, y: 40, w: 144, h: 70, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
-      { id: 'db', shape: 'db', x: 146, y: 162, w: 136, h: 96, title: 'Postgres', sub: 'tx + outbox', tag: 'idem fallback', tier: 'MUST' },
-      { id: 'redis', shape: 'redis', x: 320, y: 36, w: 136, h: 66, title: 'Redis', sub: 'SET NX Lua', tier: 'OPT' },
-      { id: 'relay', shape: 'service', x: 316, y: 172, w: 146, h: 74, title: 'Outbox Relay', sub: 'Hybrid Router', tag: 'SKIP LOCKED', tier: 'MUST', crashable: true, crashPoint: 'relay' },
-      { id: 'broker1', shape: 'kafka', x: 498, y: 28, w: 204, h: 80, title: 'Kafka', sub: 'order.created', tier: 'MUST' },
-      { id: 'broker2', shape: 'sqs', x: 498, y: 148, w: 204, h: 74, title: 'AWS SQS', sub: 'shipping.label', tier: 'MUST' },
-      { id: 'broker3', shape: 'rmq', x: 498, y: 262, w: 204, h: 78, title: 'RabbitMQ', sub: 'notify.* prio:9', tier: 'OPT' },
-      { id: 'worker', shape: 'service', x: 856, y: 20, w: 244, h: 74, title: 'Payment + Stripe', sub: 'charge-order-ID', tag: 'Ack Last · 24h Safe', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
-      { id: 'down', shape: 'service', x: 856, y: 112, w: 244, h: 74, title: 'Shipping Service', sub: 'Auto-Extend 12h', tag: 'MaxReceive: 3', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
-      { id: 'notify', shape: 'service', x: 856, y: 204, w: 244, h: 72, title: 'Notification Service', sub: 'VIP First (pre:1)', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
-      { id: 'analytics', shape: 'service', x: 856, y: 294, w: 244, h: 72, title: 'Analytics Service', sub: '500/batch · Replay', tag: 'Kafka Consumer Grp', accent: 'var(--chart-5)', tier: 'OPT' },
-      { id: 'dlq', shape: 'dlq', x: 316, y: 396, w: 420, h: 54, title: 'DLQ → Remediation → Tx Outbox Replay', sub: 'Zero Dual-Write Loss · Atomic Replay', tier: 'MUST' },
+      { id: 'client', shape: 'client', x: 16, y: 56, w: 94, h: 74, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+      { id: 'security', shape: 'shield', x: 144, y: 54, w: 160, h: 76, title: 'API Gateway', sub: 'HMAC + Rate Limit', tag: 'TLS · WAF', accent: 'var(--primary)', tier: 'MUST', crashable: true, crashPoint: 'security' },
+      { id: 'api', shape: 'service', x: 342, y: 54, w: 148, h: 76, title: 'Order API', sub: 'POST /orders', tag: 'HTTP Guard', tier: 'MUST', crashable: true, crashPoint: 'api' },
+      { id: 'db', shape: 'db', x: 344, y: 204, w: 144, h: 100, title: 'Postgres', sub: 'orders + outbox', tag: 'audit + idem', tier: 'MUST' },
+      { id: 'redis', shape: 'redis', x: 528, y: 56, w: 148, h: 68, title: 'Redis', sub: 'Idem + Rate Limit', tier: 'OPT' },
+      { id: 'relay', shape: 'service', x: 528, y: 216, w: 148, h: 76, title: 'Outbox Relay', sub: 'Hybrid Router', tag: 'SKIP LOCKED', tier: 'MUST', crashable: true, crashPoint: 'relay' },
+      { id: 'broker1', shape: 'kafka', x: 722, y: 46, w: 184, h: 80, title: 'Kafka', sub: 'order.created', tier: 'MUST' },
+      { id: 'broker2', shape: 'sqs', x: 722, y: 170, w: 184, h: 74, title: 'AWS SQS', sub: 'fulfill.order', tier: 'MUST' },
+      { id: 'broker3', shape: 'rmq', x: 722, y: 288, w: 184, h: 78, title: 'RabbitMQ', sub: 'notify.* prio:9', tier: 'OPT' },
+      { id: 'fraud', shape: 'service', x: 1020, y: 20, w: 244, h: 70, title: 'Fraud & Risk', sub: 'scoreOrderRisk()', tag: 'Risk Gate · DLQ', accent: 'var(--chart-4)', tier: 'MUST', crashable: true, crashPoint: 'fraud' },
+      { id: 'worker', shape: 'service', x: 1020, y: 104, w: 244, h: 70, title: 'Payment + Stripe', sub: 'charge-order-ID', tag: 'Ack Last · 24h Safe', accent: 'var(--success)', tier: 'MUST', crashable: true, crashPoint: 'worker' },
+      { id: 'down', shape: 'service', x: 1020, y: 188, w: 244, h: 70, title: 'Fulfillment + Stock', sub: 'Auto-Extend 12h', tag: 'MaxReceive: 3', accent: 'var(--warning)', tier: 'MUST', crashable: true, crashPoint: 'down' },
+      { id: 'notify', shape: 'service', x: 1020, y: 272, w: 244, h: 68, title: 'Notifications', sub: 'VIP First (pre:1)', tag: 'Plug-in Consumer', accent: 'var(--chart-2)', tier: 'OPT' },
+      { id: 'analytics', shape: 'service', x: 1020, y: 354, w: 244, h: 68, title: 'Analytics & Audit', sub: '500/batch · Replay', tag: 'Kafka Consumer Grp', accent: 'var(--chart-5)', tier: 'OPT' },
+      { id: 'dlq', shape: 'dlq', x: 500, y: 446, w: 430, h: 54, title: 'DLQ Vault', sub: 'txbus_dead_letters · Replay -> Outbox', tier: 'MUST' },
     ],
     edges: [
-      ['client', 'api'],
+      ['client', 'security'],
+      ['security', 'api'],
+      ['security', 'redis'],
       ['api', 'redis'],
       ['api', 'db'],
       ['db', 'relay'],
       ['relay', 'broker1'],
       ['relay', 'broker2'],
       ['relay', 'broker3'],
-      ['broker1', 'worker'],
+      ['broker1', 'fraud'],
+      ['fraud', 'worker'],
       ['broker2', 'down'],
       ['broker3', 'notify'],
       ['broker1', 'analytics'],
+      ['fraud', 'dlq'],
       ['down', 'dlq'],
       ['dlq', 'db'],
     ],
@@ -175,6 +200,14 @@ export function isOptOrDashedEdge(fromId: string, toId: string): boolean {
 }
 
 export function computeEdgePath(a: TopologyNode, b: TopologyNode): string {
+  if (a.id === 'security' && b.id === 'redis') {
+    const sx = a.x + a.w - 56;
+    const sy = a.y;
+    const topY = 16;
+    const ex = b.x + 28;
+    const ey = b.y - 3;
+    return `M ${sx} ${sy} L ${sx} ${topY} L ${ex} ${topY} L ${ex} ${ey}`;
+  }
   if (a.x === b.x && a.y + a.h < b.y) {
     const x = a.x + a.w / 2;
     return `M ${x} ${a.y + a.h} L ${x} ${b.y - 3}`;
@@ -191,11 +224,12 @@ export function computeEdgePath(a: TopologyNode, b: TopologyNode): string {
     return `M ${sx} ${sy} L ${ex} ${sy} L ${ex} ${ey + 4}`;
   }
   if (b.id === 'dlq') {
+    const isFraud = a.id === 'fraud';
     const sx = a.x;
     const sy = a.y + a.h - 12;
-    const channelX = a.x - 22;
+    const channelX = isFraud ? a.x - 42 : a.x - 24;
     const ex = b.x + b.w;
-    const ey = b.y + b.h / 2;
+    const ey = isFraud ? b.y + b.h - 14 : b.y + 18;
     return `M ${sx} ${sy} L ${channelX} ${sy} L ${channelX} ${ey} L ${ex + 4} ${ey}`;
   }
   const sx = a.x + a.w;

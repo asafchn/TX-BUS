@@ -53,11 +53,16 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
       />,
     );
 
-    const edge = container.querySelector('#edge-client-api') as SVGPathElement | null;
+    const svg = container.querySelector('svg');
+    expect(svg).toHaveAttribute('viewBox', '0 0 1280 520');
+    expect(container.querySelector('#node-security')).not.toBeNull();
+    expect(container.querySelector('#node-fraud')).not.toBeNull();
+
+    const edge = container.querySelector('#edge-client-security') as SVGPathElement | null;
     expect(edge).not.toBeNull();
 
     act(() => {
-      ref.current?.emitFlow('client', 'api', '$149.99', 'ok');
+      ref.current?.emitFlow('client', 'security', '$149.99', 'ok');
     });
 
     expect(edge?.classList.contains('edge-active')).toBe(true);
@@ -71,7 +76,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
     });
     expect(edge?.classList.contains('edge-active')).toBe(true);
 
-    // Complete animation (default durationMs = 1650)
+    // Complete animation (default durationMs = 820)
     nowMs = 2800;
     act(() => {
       const batch = rafQueue.splice(0);
@@ -82,7 +87,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
 
     // Start another flow and switch modes mid-flight -> edge-active must reset!
     act(() => {
-      ref.current?.emitFlow('client', 'api', 'mid-flight', 'warn');
+      ref.current?.emitFlow('client', 'security', 'mid-flight', 'warn');
     });
     expect(edge?.classList.contains('edge-active')).toBe(true);
 
@@ -99,7 +104,7 @@ describe('SystemDiagram packet animation & mode-switch cleanup', () => {
       />,
     );
 
-    const kafkaEdge = container.querySelector('#edge-client-api') as SVGPathElement | null;
+    const kafkaEdge = container.querySelector('#edge-client-security') as SVGPathElement | null;
     expect(kafkaEdge?.classList.contains('edge-active')).toBe(false);
     expect(rafQueue).toHaveLength(0);
   });

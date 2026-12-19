@@ -230,8 +230,8 @@ export const SystemDiagram = forwardRef<SystemDiagramHandle, SystemDiagramProps>
   return (
     <div className="diagram-canvas w-full overflow-x-auto rounded-lg border border-[var(--card-border)]">
       <svg
-        viewBox="0 0 1120 470"
-        className="w-full min-w-[780px] h-auto block"
+        viewBox="0 0 1280 520"
+        className="w-full min-w-[840px] h-auto block"
         aria-label="TxBus Live System Design Diagram"
       >
         <defs>

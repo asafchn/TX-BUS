@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   composeMiddleware,
   createCorrelationMiddleware,
@@ -8,6 +8,7 @@ import {
   createTxBus,
   DlqRemediationWorker,
   formatErrorMessage,
+  NonRetryableError,
   ReplayController,
   RetryableError,
   executeMoneyMovement,
@@ -144,6 +145,83 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function signHmacSha256(payload: string, secret: string): string {
+  return createHmac('sha256', secret).update(payload, 'utf8').digest('hex');
+}
+
+export function verifyHmacSha256(payload: string, signatureHex: string, secret: string): boolean {
+  const expectedHex = signHmacSha256(payload, secret);
+  const actualBuf = Buffer.from(signatureHex, 'hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length === 0 || actualBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(actualBuf, expectedBuf);
+}
+
+export interface RateLimitRedisLike {
+  zremrangebyscore(key: string, min: number | string, max: number | string): Promise<number>;
+  zadd(key: string, score: number, member: string): Promise<number | string>;
+  zcard(key: string): Promise<number>;
+  pexpire(key: string, milliseconds: number): Promise<number>;
+}
+
+export class SlidingWindowRateLimiter {
+  private readonly memoryBuckets = new Map<string, number[]>();
+
+  constructor(
+    private readonly windowMs: number,
+    private readonly maxRequests: number,
+  ) {}
+
+  async check(
+    bucketKey: string,
+    redis: RateLimitRedisLike | null,
+    nowMs = Date.now(),
+  ): Promise<{ allowed: boolean; count: number; limit: number }> {
+    const windowStart = nowMs - this.windowMs;
+    if (redis) {
+      try {
+        const redisKey = `txbus:rl:${bucketKey}`;
+        await redis.zremrangebyscore(redisKey, 0, windowStart);
+        await redis.zadd(redisKey, nowMs, `${nowMs}:${randomUUID().slice(0, 8)}`);
+        const count = await redis.zcard(redisKey);
+        await redis.pexpire(redisKey, this.windowMs);
+        return {
+          allowed: count <= this.maxRequests,
+          count,
+          limit: this.maxRequests,
+        };
+      } catch {
+        // Fallback to in-memory sliding window when Redis is unavailable
+      }
+    }
+
+    const existing = this.memoryBuckets.get(bucketKey) ?? [];
+    const active = existing.filter((ts) => ts > windowStart);
+    active.push(nowMs);
+    this.memoryBuckets.set(bucketKey, active);
+    return {
+      allowed: active.length <= this.maxRequests,
+      count: active.length,
+      limit: this.maxRequests,
+    };
+  }
+
+  reset(): void {
+    this.memoryBuckets.clear();
+  }
+}
+
+function computeRiskScore(orderId: string, tier: 'vip' | 'standard'): number {
+  let hash = 0;
+  for (let i = 0; i < orderId.length; i += 1) {
+    hash = (hash * 31 + orderId.charCodeAt(i)) % 1000;
+  }
+  const base = tier === 'vip' ? 8 : 14;
+  return base + (hash % 15);
+}
+
 export class DemoEngine {
   private mode: DemoMode = 'optimal';
   private redisEnabled = true;
@@ -153,7 +231,12 @@ export class DemoEngine {
   private dedupedCount = 0;
   private notificationsCount = 0;
   private analyticsCount = 0;
+  private fraudChecksCount = 0;
+  private fulfilledCount = 0;
+  private securityBlockedCount = 0;
   private dlqItems: DlqItem[] = [];
+  private readonly hmacSecret = process.env['TXBUS_HMAC_SECRET'] ?? 'txbus-demo-hmac-secret-v1';
+  private readonly rateLimiter = new SlidingWindowRateLimiter(60_000, 120);
   private readyStatus: ReadyStatus = {
     postgres: true,
     redis: true,
@@ -294,6 +377,7 @@ export class DemoEngine {
       },
       routes: {
         'order.created': 'kafka',
+        'payment-q': 'sqs',
         'shipping.label': 'sqs',
         'shipping-q': 'sqs',
         'notify.*': 'rabbitmq',
@@ -405,6 +489,9 @@ export class DemoEngine {
         lost: 0,
         notifications: this.notificationsCount,
         analyticsEvents: this.analyticsCount,
+        fraudChecks: this.fraudChecksCount,
+        fulfilled: this.fulfilledCount,
+        securityBlocked: this.securityBlockedCount,
         stripe: stripe.totalChargedCents / 100,
         dedup: this.dedupedCount,
         notify: this.notificationsCount,
@@ -532,6 +619,47 @@ export class DemoEngine {
     };
 
     try {
+      // 1. Security & API Gateway stage: HMAC-SHA256 verification + sliding-window rate check
+      const signingPayload = `${httpIdemKey}:${orderId}:${amountCents}:${tier}`;
+      this.eventBus.emitFlow('client', 'security', 'HTTPS + HMAC', 'ok');
+
+      if (this.consumeCrash('security:invalid_sig')) {
+        const staleSig = signHmacSha256(signingPayload, 'txbus-stale-rotated-key');
+        const verified = verifyHmacSha256(signingPayload, staleSig, this.hmacSecret);
+        if (!verified) {
+          this.securityBlockedCount += 1;
+          this.eventBus.emitNode('security', 'crash', 'HMAC-SHA256 mismatch (401)');
+          this.eventBus.emitFlow('security', 'client', '401 Invalid Sig', 'crash');
+          this.eventBus.emitState(this.getState());
+          await sleep(250);
+          this.eventBus.emitFlow('client', 'security', 'Retry (rotated key)', 'warn');
+          this.eventBus.emitNode('client', 'warn', 'Rotated HMAC key');
+        }
+      }
+
+      const validSig = signHmacSha256(signingPayload, this.hmacSecret);
+      if (!verifyHmacSha256(signingPayload, validSig, this.hmacSecret)) {
+        this.securityBlockedCount += 1;
+        throw new Error('HMAC-SHA256 signature verification failed');
+      }
+
+      if (this.consumeCrash('security:rate_limit')) {
+        this.eventBus.emitNode('security', 'warn', 'Rate limit 429 (sliding window)');
+        this.eventBus.emitFlow('security', 'client', '429 Backoff', 'warn');
+        this.eventBus.emitState(this.getState());
+        await sleep(250);
+        this.eventBus.emitFlow('client', 'security', 'Retry (same Idem-Key)', 'warn');
+        this.eventBus.emitNode('client', 'warn', `Backoff retry ${httpIdemKey}`);
+      }
+
+      await this.rateLimiter.check(
+        'client-orders',
+        this.redisEnabled ? this.infra.redis : null,
+      );
+
+      this.eventBus.emitFlow('security', 'api', 'Auth OK', 'ok');
+      this.eventBus.emitNode('security', 'ok', 'HMAC + Rate OK');
+
       let apiRetried = false;
       let guardResult: { replayed: boolean; result: { orderId: string; outboxEventId: string } };
 
@@ -544,7 +672,7 @@ export class DemoEngine {
           this.eventBus.emitFlow('api', 'client', 'HTTP 502 (timeout)', 'crash');
           this.eventBus.emitState(this.getState());
           await sleep(250);
-          this.eventBus.emitFlow('client', 'api', 'Retry (same Idem-Key)', 'warn');
+          this.eventBus.emitFlow('security', 'api', 'Retry (same Idem-Key)', 'warn');
           this.eventBus.emitNode('client', 'warn', `Retrying ${httpIdemKey}`);
           guardResult = await httpGuard.execute(httpIdemKey, executeOrder);
           if (guardResult.replayed) {
@@ -560,7 +688,7 @@ export class DemoEngine {
           error: formatErrorMessage(err),
         });
         await sleep(300);
-        this.eventBus.emitFlow('client', 'api', 'Retry (same Idem-Key)', 'warn');
+        this.eventBus.emitFlow('security', 'api', 'Retry (same Idem-Key)', 'warn');
         this.eventBus.emitNode('client', 'warn', `Retrying ${httpIdemKey}`);
         guardResult = await httpGuard.execute(httpIdemKey, executeOrder);
       }
@@ -570,7 +698,7 @@ export class DemoEngine {
       }
 
       this.eventBus.emitFlow(
-        'client',
+        'security',
         'api',
         guardResult.replayed
           ? 'HTTP 201 cached (0 dupes)'
@@ -611,33 +739,57 @@ export class DemoEngine {
   async replayDlq(): Promise<{ replayedCount: number; state: DemoState }> {
     this.armedCrashes.delete('down:exhaust_dlq');
     this.armedCrashes.delete('down:transient_once');
+    this.armedCrashes.delete('fraud:high_risk');
+    this.armedCrashes.delete('fraud:timeout');
     this.eventBus.emitState(this.getState());
 
-    const result = await this.replayController.replayBatch({
-      extraHeaders: {
-        'x-txbus-replay-target': 'shipping',
-      },
-    });
+    const pending = await this.deadLetterStore.list({ status: 'PENDING_REVIEW', limit: 100 });
+    let replayedCount = 0;
 
-    if (result.replayed.length > 0) {
-      this.eventBus.emitFlow('dlq', 'db', `Replay x${result.replayed.length}`, 'opt');
-      this.eventBus.emitNode('dlq', 'ok', `Replayed ${result.replayed.length} to outbox`);
+    for (const record of pending) {
+      const isFraudOrPayment =
+        record.failureReason.toLowerCase().includes('fraud') ||
+        record.originalDestination === 'payment-q' ||
+        record.originalDestination === 'order.created' ||
+        record.originalDestination === 'order.created.rmq';
+      try {
+        await this.replayController.replayOne(record.id, {
+          extraHeaders: {
+            'x-txbus-replay-target': isFraudOrPayment ? 'payment' : 'shipping',
+          },
+        });
+        replayedCount += 1;
+      } catch (err) {
+        this.logger.warn('Failed to replay dead-letter record', {
+          deadLetterId: record.id,
+          error: formatErrorMessage(err),
+        });
+      }
+    }
+
+    if (replayedCount > 0) {
+      this.eventBus.emitFlow('dlq', 'db', `Replay x${replayedCount}`, 'opt');
+      this.eventBus.emitNode('dlq', 'ok', `Replayed ${replayedCount} to outbox`);
       this.eventBus.emitNode('db', 'ok', 'Outbox replay enqueued');
     }
 
     await this.refreshDlqItems();
     const state = this.getState();
     this.eventBus.emitState(state);
-    return { replayedCount: result.replayed.length, state };
+    return { replayedCount, state };
   }
 
   async reset(): Promise<DemoState> {
     this.armedCrashes.clear();
     this.stripeLedger.reset();
+    this.rateLimiter.reset();
     this.ordersCount = 0;
     this.dedupedCount = 0;
     this.notificationsCount = 0;
     this.analyticsCount = 0;
+    this.fraudChecksCount = 0;
+    this.fulfilledCount = 0;
+    this.securityBlockedCount = 0;
     this.dlqItems = [];
     this.inFlightCount = 0;
 
@@ -648,6 +800,9 @@ export class DemoEngine {
         public.demo_shipments,
         public.demo_notifications,
         public.demo_analytics,
+        public.demo_fraud_checks,
+        public.demo_inventory,
+        public.demo_audit_log,
         public.txbus_outbox,
         public.txbus_dead_letters,
         public.txbus_idempotency`,
@@ -685,10 +840,15 @@ export class DemoEngine {
     this.eventBus.emitNode('relay', 'ok', `Published ${msg.destination}`);
 
     if (msgMode === 'sqs') {
-      if (msg.destination === 'shipping.label' || msg.destination === 'shipping-q') {
+      if (
+        msg.destination === 'shipping.label' ||
+        msg.destination === 'shipping-q' ||
+        msg.destination === 'payment-q'
+      ) {
+        const queueLabel = msg.destination === 'payment-q' ? 'payment-q' : 'shipping-q';
         this.eventBus.emitFlow('relay', 'broker1', 'Replay -> SQS', 'opt');
-        this.eventBus.emitFlow('broker1', 'broker2', 'shipping-q', 'opt');
-        this.eventBus.emitNode('broker2', 'ok', 'SQS shipping-q');
+        this.eventBus.emitFlow('broker1', 'broker2', queueLabel, 'opt');
+        this.eventBus.emitNode('broker2', 'ok', `SQS ${queueLabel}`);
       } else {
         this.eventBus.emitFlow('relay', 'broker1', `SNS ${msg.destination}`, 'ok');
         this.eventBus.emitFlow('broker1', 'broker2', 'SNS -> SQS fan-out', 'ok');
@@ -770,6 +930,43 @@ export class DemoEngine {
     const msgMode = this.getModeFromMsg(msg);
     const externalKey = `charge-order-${payload.orderId}`;
 
+    // Pre-payment Fraud & Risk Check stage (`fraud` node)
+    if (this.consumeCrash('fraud:timeout')) {
+      this.eventBus.emitFlow('broker1', 'fraud', 'Risk timeout (retry)', 'warn');
+      this.eventBus.emitNode('fraud', 'crash', 'Fraud engine timeout (retrying)');
+      this.eventBus.emitState(this.getState());
+      throw new RetryableError(
+        `Simulated fraud risk engine timeout for ${payload.orderId} (attempt ${msg.attempt})`,
+        { retryAfterMs: 350 },
+      );
+    }
+
+    if (this.consumeCrash('fraud:high_risk')) {
+      this.eventBus.emitFlow('broker1', 'fraud', 'Score 94 (BLOCK)', 'crash');
+      this.eventBus.emitNode('fraud', 'crash', 'High risk blocked -> DLQ');
+      this.eventBus.emitState(this.getState());
+      throw new NonRetryableError(
+        `Fraud risk score 94/100 exceeded threshold for ${payload.orderId}`,
+        { code: 'FRAUD_HIGH_RISK' },
+      );
+    }
+
+    const riskScore = computeRiskScore(payload.orderId, payload.tier);
+    const fraudId = `frd-${randomUUID().slice(0, 8)}`;
+    const fraudRes = await this.infra.pool.query<{ id: string }>(
+      `INSERT INTO public.demo_fraud_checks (id, order_id, risk_score, decision)
+       VALUES ($1, $2, $3, 'APPROVE')
+       ON CONFLICT (order_id) DO NOTHING
+       RETURNING id`,
+      [fraudId, payload.orderId, riskScore],
+    );
+    if (fraudRes.rows.length > 0) {
+      this.fraudChecksCount += 1;
+    }
+    this.eventBus.emitFlow('broker1', 'fraud', `Risk ${riskScore}/100`, 'ok');
+    this.eventBus.emitNode('fraud', 'ok', `Approved (score ${riskScore})`);
+    this.eventBus.emitFlow('fraud', 'worker', 'Risk OK -> Charge', 'ok');
+
     const movement = await executeMoneyMovement<StripeChargeResult, { id: string }>({
       externalIdempotencyKey: externalKey,
       headers: msg.headers,
@@ -783,7 +980,7 @@ export class DemoEngine {
       },
       executeExternalEffect: async (key) => {
         if (this.consumeCrash('worker:before_stripe')) {
-          this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-Stripe!', 'crash');
+          this.eventBus.emitFlow('fraud', 'worker', 'Crash pre-Stripe!', 'crash');
           this.eventBus.emitNode('worker', 'crash', 'Crashed before Stripe call (unacked -> redelivery)');
           this.eventBus.emitState(this.getState());
           throw new RetryableError(
@@ -802,7 +999,7 @@ export class DemoEngine {
       hooks: {
         onAfterExternalBeforeCommit: async () => {
           if (this.consumeCrash('worker:after_stripe')) {
-            this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-commit!', 'crash');
+            this.eventBus.emitFlow('fraud', 'worker', 'Crash pre-commit!', 'crash');
             this.eventBus.emitNode('worker', 'crash', 'Crashed after Stripe charge (before DB commit)');
             this.eventBus.emitState(this.getState());
             throw new RetryableError(
@@ -898,7 +1095,7 @@ export class DemoEngine {
     });
 
     if (this.consumeCrash('worker:after_commit')) {
-      this.eventBus.emitFlow('broker1', 'worker', 'Crash pre-ack!', 'crash');
+      this.eventBus.emitFlow('fraud', 'worker', 'Crash pre-ack!', 'crash');
       this.eventBus.emitNode('worker', 'crash', 'Crashed after DB commit (before broker ack)');
       this.eventBus.emitState(this.getState());
       throw new RetryableError(
@@ -908,7 +1105,7 @@ export class DemoEngine {
 
     if (movement.status === 'ALREADY_COMMITTED') {
       this.dedupedCount += 1;
-      this.eventBus.emitFlow('broker1', 'worker', 'Local ledger hit (0 Stripe)', 'opt');
+      this.eventBus.emitFlow('fraud', 'worker', 'Local ledger hit (0 Stripe)', 'opt');
       this.eventBus.emitNode('worker', 'opt', 'Already committed in DB');
       this.eventBus.emitState(this.getState());
       return;
@@ -919,7 +1116,7 @@ export class DemoEngine {
       movement.status === 'EXECUTED' && movement.external.deduped
         ? `Stripe $${dollars} (0 double-charge)`
         : `Stripe $${dollars}`;
-    this.eventBus.emitFlow('broker1', 'worker', label, 'ok');
+    this.eventBus.emitFlow('fraud', 'worker', label, 'ok');
     this.eventBus.emitNode('worker', 'ok', `${label} committed`);
     this.eventBus.emitState(this.getState());
   }
@@ -931,34 +1128,55 @@ export class DemoEngine {
 
     if (this.consumeCrash('down:transient_once')) {
       this.eventBus.emitFlow(brokerNode, 'down', '503 (will retry)', 'warn');
-      this.eventBus.emitNode('down', 'crash', 'Shipping 503 (retrying)');
+      this.eventBus.emitNode('down', 'crash', 'Fulfillment 503 (retrying)');
       this.eventBus.emitState(this.getState());
       throw new RetryableError(
-        `Simulated transient shipping 503 for ${payload.orderId} (attempt ${msg.attempt})`,
+        `Simulated transient fulfillment 503 for ${payload.orderId} (attempt ${msg.attempt})`,
         { retryAfterMs: 350 },
       );
     }
 
     if (this.armedCrashes.has('down:exhaust_dlq')) {
       this.eventBus.emitFlow(brokerNode, 'down', `Fail #${msg.attempt}`, 'crash');
-      this.eventBus.emitNode('down', 'crash', `Shipping failed (attempt ${msg.attempt})`);
+      this.eventBus.emitNode('down', 'crash', `Fulfillment failed (attempt ${msg.attempt})`);
       throw new RetryableError(
-        `Shipping warehouse service unavailable for ${payload.orderId} (attempt ${msg.attempt})`,
+        `Fulfillment warehouse service unavailable for ${payload.orderId} (attempt ${msg.attempt})`,
         { retryAfterMs: 350 },
       );
     }
 
     const shipmentId = `shp-${randomUUID().slice(0, 8)}`;
     const trackingCode = `TRK-${payload.orderId.toUpperCase()}`;
-    await this.infra.pool.query(
-      `INSERT INTO public.demo_shipments (id, order_id, tracking_code)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (order_id) DO NOTHING`,
-      [shipmentId, payload.orderId, trackingCode],
-    );
+    const sku = payload.tier === 'vip' ? 'SKU-VIP-EXPRESS' : 'SKU-STD-PARCEL';
 
-    this.eventBus.emitFlow(brokerNode, 'down', trackingCode, 'ok');
-    this.eventBus.emitNode('down', 'ok', `Shipped ${trackingCode}`);
+    const insertedShipment = await withPostgresTransaction(this.infra.pool, async (tx) => {
+      const shpRes = await tx.query<{ id: string }>(
+        `INSERT INTO public.demo_shipments (id, order_id, tracking_code)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (order_id) DO NOTHING
+         RETURNING id`,
+        [shipmentId, payload.orderId, trackingCode],
+      );
+      if (shpRes.rows.length > 0) {
+        await tx.query(
+          `INSERT INTO public.demo_inventory (sku, reserved, updated_at)
+           VALUES ($1, 1, NOW())
+           ON CONFLICT (sku) DO UPDATE
+             SET reserved = public.demo_inventory.reserved + 1,
+                 updated_at = NOW()`,
+          [sku],
+        );
+        return true;
+      }
+      return false;
+    });
+
+    if (insertedShipment) {
+      this.fulfilledCount += 1;
+    }
+
+    this.eventBus.emitFlow(brokerNode, 'down', 'Fulfillment + Stock', 'ok');
+    this.eventBus.emitNode('down', 'ok', `Fulfilled ${trackingCode} (${sku})`);
     this.eventBus.emitState(this.getState());
   }
 
@@ -985,16 +1203,25 @@ export class DemoEngine {
 
   private async handleAnalytics(msg: IncomingMessage): Promise<void> {
     const payload = parseOrderPayload(msg.payload);
-    await this.infra.pool.query(
-      `INSERT INTO public.demo_analytics (id, order_id, event_type, amount_cents)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (id) DO NOTHING`,
-      [msg.id, payload.orderId, msg.destination, payload.amountCents],
-    );
+    const auditId = `aud-${msg.id}`;
+    await withPostgresTransaction(this.infra.pool, async (tx) => {
+      await tx.query(
+        `INSERT INTO public.demo_analytics (id, order_id, event_type, amount_cents)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (id) DO NOTHING`,
+        [msg.id, payload.orderId, msg.destination, payload.amountCents],
+      );
+      await tx.query(
+        `INSERT INTO public.demo_audit_log (id, order_id, actor, action)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (id) DO NOTHING`,
+        [auditId, payload.orderId, 'txbus-analytics-worker', `RECORDED:${msg.destination}`],
+      );
+    });
 
     this.analyticsCount += 1;
-    this.eventBus.emitFlow('broker1', 'analytics', 'Warehouse event', 'purple');
-    this.eventBus.emitNode('analytics', 'ok', `Recorded ${payload.orderId}`);
+    this.eventBus.emitFlow('broker1', 'analytics', 'Warehouse + Audit', 'purple');
+    this.eventBus.emitNode('analytics', 'ok', `Audited ${payload.orderId}`);
     this.eventBus.emitState(this.getState());
   }
 
@@ -1033,7 +1260,7 @@ export class DemoEngine {
         'broker1',
         'worker',
         (msg) => this.handlePayment(msg),
-        { waitTimeSeconds: 2 },
+        { waitTimeSeconds: 2, dlqDestination: 'shipping-dlq' },
       ),
       await subscribeDirect(
         this.sqsBroker,
@@ -1067,6 +1294,7 @@ export class DemoEngine {
     this.subscriptions.push(
       await this.bus.subscribe('orders.created', (msg) => this.handlePayment(msg), {
         consumerGroup: 'payment-group',
+        dlqDestination: 'orders.dlq',
         disableIdempotency: true,
         middlewares: this.createConsumerMiddlewares('payment', 'broker1', 'worker'),
       }),
@@ -1091,6 +1319,7 @@ export class DemoEngine {
       }),
       await this.bus.subscribe('order.created', (msg) => this.handlePayment(msg), {
         consumerGroup: 'optimal-payment-group',
+        dlqDestination: 'orders.dlq',
         disableIdempotency: true,
         middlewares: this.createConsumerMiddlewares('payment', 'broker1', 'worker'),
       }),
@@ -1113,7 +1342,7 @@ export class DemoEngine {
         {
           routingKeys: ['order.created.rmq'],
           dlxExchange: 'txbus.dlx',
-          dlqDestination: 'payments.dlq',
+          dlqDestination: 'shipping.dlq',
           prefetch: 5,
         },
       ),
@@ -1166,7 +1395,13 @@ export class DemoEngine {
     // 4. DLQ Remediation Workers across SQS, Kafka, and RabbitMQ
     const onDlqAlert = async (record: DeadLetterRecord): Promise<void> => {
       await this.refreshDlqItems();
-      this.eventBus.emitFlow('down', 'dlq', 'Dead-lettered', 'warn');
+      const isFraud = record.failureReason.toLowerCase().includes('fraud');
+      this.eventBus.emitFlow(
+        isFraud ? 'fraud' : 'down',
+        'dlq',
+        isFraud ? 'High risk -> DLQ' : 'Dead-lettered',
+        isFraud ? 'crash' : 'warn',
+      );
       this.eventBus.emitNode('dlq', 'warn', `DLQ: ${record.originalDestination}`);
       this.eventBus.emitState(this.getState());
     };
@@ -1205,7 +1440,7 @@ export class DemoEngine {
   }
 
   private async syncCountsFromDb(): Promise<void> {
-    const [ordersRes, notifyRes, analyticsRes] = await Promise.all([
+    const [ordersRes, notifyRes, analyticsRes, fraudRes, shippedRes] = await Promise.all([
       this.infra.pool.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM public.demo_orders'),
       this.infra.pool.query<{ count: string }>(
         'SELECT COUNT(*)::text AS count FROM public.demo_notifications',
@@ -1213,10 +1448,18 @@ export class DemoEngine {
       this.infra.pool.query<{ count: string }>(
         'SELECT COUNT(*)::text AS count FROM public.demo_analytics',
       ),
+      this.infra.pool.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM public.demo_fraud_checks',
+      ),
+      this.infra.pool.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM public.demo_shipments',
+      ),
     ]);
     this.ordersCount = Number(ordersRes.rows[0]?.count ?? 0);
     this.notificationsCount = Number(notifyRes.rows[0]?.count ?? 0);
     this.analyticsCount = Number(analyticsRes.rows[0]?.count ?? 0);
+    this.fraudChecksCount = Number(fraudRes.rows[0]?.count ?? 0);
+    this.fulfilledCount = Number(shippedRes.rows[0]?.count ?? 0);
     await this.refreshDlqItems();
   }
 

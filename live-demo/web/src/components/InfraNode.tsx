@@ -84,6 +84,85 @@ export function ClientShape({ node, stroke, strokeWidth }: ShapeProps): JSX.Elem
   );
 }
 
+export function SecurityShieldShape({
+  node,
+  stroke,
+  strokeWidth,
+  isArmed,
+  flashStatus,
+}: ShapeProps & { isArmed: boolean; flashStatus?: NodeFlashStatus }): JSX.Element {
+  const sx = node.x + 20;
+  const sy = node.y + node.h / 2;
+  const shieldColor =
+    flashStatus === 'crash' || isArmed
+      ? 'var(--error)'
+      : flashStatus === 'warn'
+        ? 'var(--warning)'
+        : flashStatus === 'ok'
+          ? 'var(--success)'
+          : (node.accent ?? 'var(--primary)');
+
+  const shieldPath = `M ${sx} ${sy - 11} L ${sx + 9} ${sy - 7} L ${sx + 9} ${sy + 1} C ${sx + 9} ${sy + 7} ${sx + 4} ${sy + 10.5} ${sx} ${sy + 12} C ${sx - 4} ${sy + 10.5} ${sx - 9} ${sy + 7} ${sx - 9} ${sy + 1} L ${sx - 9} ${sy - 7} Z`;
+  const checkPath = `M ${sx - 3.5} ${sy + 0.5} L ${sx - 1} ${sy + 3} L ${sx + 4} ${sy - 2.5}`;
+
+  return (
+    <g>
+      <rect
+        x={node.x}
+        y={node.y}
+        width={node.w}
+        height={node.h}
+        rx={10}
+        fill="var(--card)"
+        stroke={stroke}
+        strokeWidth={strokeWidth}
+        className="shape-outline"
+      />
+      <path
+        d={shieldPath}
+        fill={shieldColor}
+        fillOpacity={0.14}
+        stroke={shieldColor}
+        strokeWidth={1.6}
+        className="security-shield-icon"
+      />
+      <path
+        d={checkPath}
+        fill="none"
+        stroke={shieldColor}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <text x={node.x + 36} y={node.y + 25} fill="var(--foreground)" fontSize={12.5} fontWeight={700}>
+        {node.title}
+      </text>
+      <text
+        x={node.x + 36}
+        y={node.y + 44}
+        fill="var(--muted-foreground)"
+        fontSize={10.5}
+        fontFamily="ui-monospace, monospace"
+      >
+        {node.sub}
+      </text>
+      {node.tag ? (
+        <text
+          x={node.x + 36}
+          y={node.y + 60}
+          fill={node.accent ?? 'var(--primary)'}
+          fontSize={9.5}
+          fontFamily="ui-monospace, monospace"
+          fontWeight={600}
+        >
+          {node.tag}
+        </text>
+      ) : null}
+      <TierPill x={node.x + 6} y={node.y - 18} tier={node.tier} />
+    </g>
+  );
+}
+
 export function ServiceShape({
   node,
   stroke,
@@ -651,6 +730,16 @@ export function InfraNode({
     switch (node.shape) {
       case 'client':
         return <ClientShape node={node} stroke={stroke} strokeWidth={strokeWidth} />;
+      case 'shield':
+        return (
+          <SecurityShieldShape
+            node={node}
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            isArmed={isArmed}
+            flashStatus={flashStatus}
+          />
+        );
       case 'db':
         return <DbCylinderShape node={node} stroke={stroke} strokeWidth={strokeWidth} />;
       case 'redis':

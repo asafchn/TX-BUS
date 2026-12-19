@@ -9,7 +9,22 @@ function renderInSvg(ui: JSX.Element) {
 }
 
 const SILHOUETTE_NODES: readonly TopologyNode[] = [
-  { id: 'client', shape: 'client', x: 14, y: 142, w: 98, h: 78, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+  { id: 'client', shape: 'client', x: 16, y: 56, w: 94, h: 74, title: 'Client', sub: 'Idem-Key', tier: 'MUST' },
+  {
+    id: 'security',
+    shape: 'shield',
+    x: 144,
+    y: 54,
+    w: 160,
+    h: 76,
+    title: 'API Gateway',
+    sub: 'HMAC + Rate Limit',
+    tag: 'TLS · WAF',
+    accent: 'var(--primary)',
+    tier: 'MUST',
+    crashable: true,
+    crashPoint: 'security',
+  },
   {
     id: 'worker',
     shape: 'service',
@@ -57,6 +72,14 @@ describe('InfraNode', () => {
     expect(clientGroup).not.toBeNull();
     expect(clientGroup?.querySelectorAll('circle').length).toBe(3);
     expect(screen.getByText('Client')).toBeInTheDocument();
+
+    // Security Shield: shield icon path, neutral card outline, no idle green status dot
+    const securityGroup = container.querySelector('#node-security');
+    expect(securityGroup).not.toBeNull();
+    expect(securityGroup?.querySelector('.security-shield-icon')).not.toBeNull();
+    expect(screen.getByText('API Gateway')).toBeInTheDocument();
+    expect(screen.getByText('HMAC + Rate Limit')).toBeInTheDocument();
+    expect(securityGroup?.querySelector('circle[fill="var(--success)"]')).toBeNull();
 
     // Service: accent bar + status dot + tag + crash badge
     const workerGroup = container.querySelector('#node-worker');
